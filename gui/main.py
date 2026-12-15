@@ -256,3 +256,308 @@ class Studio(QMainWindow):
         QPlainTextEdit {{background:{self.panel};border:none;border-radius:8px;font:10pt Consolas;padding:4px}}
         """)
 
+
+    def note(self, message):
+        self.banner.setText(message)
+        self.record("Studio", message)
+
+    def fail(self, message):
+        self.busy = False
+        self.stage = ""
+        self.note("Cần kiểm tra • " + message)
+
+    def choose(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Chọn tệp để chia sẻ")
+        if path:
+            self.prepare(Path(path))
+
+    def sample(self):
+        self.prepare(None)
+
+    def prepare(self, path):
+        if self.busy or any(self.manager.jobs):
+            self.note("Dừng các peer trước khi đổi tệp.")
+            return
+        self.busy = True
+        self.note("Đang tạo metadata và tính SHA-256…")
+        demo = bool(self.stage)
+
+        def work():
+            try:
+                source = path
+                if source is None:
+                    source = ROOT / "data" / f"demo-{uuid4().hex[:8]}.bin"
+                    source.parent.mkdir(exist_ok=True)
+                    source.write_bytes(os.urandom((2 if demo else 8)*1024*1024))
+                meta = build_metadata(source, CHUNK)
+                if not meta["total_chunks"]:
+                    raise ValueError("Tệp trống")
+                self.manager.prepared.emit((source, meta))
+            except (OSError, ValueError) as error:
+                self.manager.failed.emit(str(error))
+        threading.Thread(target=work, daemon=True).start()
+
+    def prepared(self, result):
+        self.busy = False
+        self.source, self.meta = result
+        self.folder = ROOT / "downloads" / uuid4().hex[:10]
+        self.total = self.meta["total_chunks"]
+        self.parts = {3: {}, 4: {}}
+        self.credits.clear()
+        self.grants.clear()
+        self.done.clear()
+        self.edges.clear()
+        self.lost.clear()
+        self.file_info.setText(f"{self.source.name}\n{self.meta['file_size']:,} byte   •   {self.total} chunk\n"
+                               f"SHA-256   {self.meta['file_id']}")
+        self.note(f"{self.source.name}   •   {self.total} chunk   •   Đã tạo metadata")
+        if self.stage == "file":
+            self.stage = "tracker"
+            self.start(0)
+
+    def export(self):
+        if not self.source or self.busy:
+            return self.note("Hãy chọn một tệp trước.")
+        name, _ = QFileDialog.getSaveFileName(self, "Xuất metadata", self.source.name+".torrent",
+                                               "BitTorrent v1 (*.torrent)")
+        if name:
+            try:
+                data = torrent_bytes(self.source, CHUNK)
+                with open(name, "xb") as output:
+                    output.write(data)
+                self.note("Đã xuất " + name)
+            except (OSError, ValueError) as error:
+                self.note(str(error))
+
+    def open_folder(self):
+        if not self.source:
+            return self.note("Hãy chọn một tệp trước.")
+        self.folder.mkdir(parents=True, exist_ok=True)
+        os.startfile(self.folder)
+
+    def save_logs(self):
+        name, _ = QFileDialog.getSaveFileName(self, "Lưu nhật ký", "p2p.log", "Log (*.log)")
+        if name:
+            try:
+                Path(name).write_text(self.logs.toPlainText(), encoding="utf8")
+            except OSError as error:
+                self.note(str(error))
+
+    def record(self, name, line):
+        entry = f"{time.strftime('%H:%M:%S')}  {name:9}  {line}"
+        self.lines.append(entry)
+        if self.filter.text().casefold() in entry.casefold():
+            self.logs.appendPlainText(entry)
+
+    def filter_logs(self, query):
+        self.logs.setPlainText("\n".join(x for x in self.lines if query.casefold() in x.casefold()))
+
+    def toggle(self, i):
+        if self.stage or self.stopping:
+            return self.note("Dừng demo trước khi điều khiển thủ công.")
+        if i in self.manager.jobs:
+            if i == 0:
+                return self.stop_all()
+            self.manager.stop(i)
+        else:
+            self.start(i)
+
+    def start(self, i):
+        if self.busy or i in self.manager.jobs:
+            return
+        if i and (0 not in self.live or not self.source):
+            return self.fail("Chọn tệp và chờ Tracker sẵn sàng.")
+        if i >= 3 and not (self.live - {0, i}):
+            return self.fail("Bật ít nhất một nguồn trước khi tải.")
+        port, rate, workers, _, _ = self.rows[i]
+        env = {"TRACKER_HOST": "127.0.0.1", "TRACKER_PORT": str(self.rows[0][0].value())}
+        if self.stage:
+            env.update(HEARTBEAT_INTERVAL_SECONDS="1", PEER_TTL_SECONDS="5",
+                       TRACKER_CLEANUP_INTERVAL_SECONDS="1")
+        args = ["tracker"]
+        if i:
+            if i <= 2:
+                args = ["seed", str(self.source), "--port", str(port.value()), "--chunk-size", str(CHUNK)]
+            else:
+                self.parts[i].clear()
+                self.done.discard(i)
+                args = ["peer", self.meta["file_id"], "--serve-port", str(port.value()),
+                        "--output-dir", str(self.folder / NAMES[i])]
+            args += ["--peer-id", IDS[i], "--upload-rate", str(rate.value()*1024),
+                     "--workers", str(workers.value())]
+        self.states[i] = "Đang bật"
+        self.lost.discard(i)
+        self.manager.start(i, args, env, i == 0 and self.temp.isChecked())
+        self.note("Đang khởi động " + NAMES[i] + (" và PostgreSQL tạm…" if not i and self.temp.isChecked() else "…"))
+
+    def crash(self):
+        if 1 in self.live:
+            self.manager.stop(1, crash=True)
+            self.lost.add(1)
+            self.note("Đã ngắt Seeder A • Theo dõi chuyển nguồn trong Nhật ký")
+
+    def stop_all(self):
+        self.stage = ""
+        self.stopping = True
+        for i in list(self.manager.jobs):
+            if i:
+                self.manager.stop(i)
+        self.note("Đang dừng các tiến trình…")
+
+    def ended(self, i, code):
+        self.manager.jobs.pop(i, None)
+        self.live.discard(i)
+        expected = i in self.manager.cancelled
+        if not expected and code:
+            self.lost.add(i)
+            self.fail(NAMES[i] + " dừng bất thường. Xem Nhật ký để kiểm tra cổng, nguồn và PostgreSQL.")
+        self.states[i] = "Mất kết nối" if i in self.lost else "Đã tắt"
+        self.record(NAMES[i], f"Thoát ({code})")
+
+    def event_line(self, i, line):
+        self.record(NAMES[i], line)
+        now = time.monotonic()
+        if "listening=" in line or "Tracker listening at" in line or "Sharing verified chunks peer_id=" in line:
+            self.live.add(i)
+            self.states[i] = "Đang tải" if i >= 3 else "Trực tuyến"
+            self.note(NAMES[i] + " đã kết nối")
+        if "RPC heartbeat" in line:
+            for j, name in enumerate(IDS):
+                if name in line:
+                    self.beats[j] = now
+        sent = re.search(r"Sent chunk=\d+ bytes=(\d+)", line)
+        if sent:
+            self.tx[i] += int(sent[1])
+        match = re.search(r"Chunk (\d+) OK ← Seeder (\S+)", line)
+        if i >= 3 and match and match[2] in IDS:
+            idx, src = int(match[1]), IDS.index(match[2])
+            self.parts[i][idx] = src
+            self.edges[src, i] = now
+            self.rx[i] += min(CHUNK, self.meta["file_size"]-CHUNK*idx)
+            self.recent.appendPlainText(f"{time.strftime('%H:%M:%S')}   {NAMES[src]}  →  {NAMES[i]}    •    Chunk {idx} đúng SHA-256")
+        resumed = re.search(r"Chunk (\d+) đã có và hợp lệ", line)
+        if resumed and i >= 3:
+            self.parts[i][int(resumed[1])] = 0
+        credit = re.search(r"TFT credit peer=(\S+) verified_bytes=(\d+)", line)
+        if credit:
+            self.credits[i, credit[1]] = (int(credit[2]), now)
+        if "TFT grant" in line:
+            self.grants.appendPlainText(NAMES[i]+"   "+line.split("TFT grant")[-1])
+        if "[FAILOVER]" in line:
+            self.recent.appendPlainText("Chuyển nguồn  •  " + line.split("[FAILOVER]")[-1])
+            if i == 3 and "Seeder-A" in line:
+                self.failover = True
+        if "Downloaded and sharing verified file:" in line:
+            self.done.add(i)
+            self.states[i] = "Đã ghép"
+            self.note(NAMES[i]+" đã xác minh SHA-256 toàn tệp và đang chia sẻ")
+
+
+    def demo(self):
+        if self.manager.jobs or self.busy or self.stopping:
+            return self.note("Dừng tất cả và chờ các tiến trình thoát trước khi chạy demo mới.")
+        self.show_page(0)
+        self.temp.setChecked(True)
+        for port, rate, workers, _, _ in self.rows:
+            workers.setValue(2)
+            rate.setValue(384)
+        self.stage = "file"
+        self.failover = False
+        self.deadline = time.monotonic()+180
+        self.sample()
+
+    def advance(self, now):
+        if now > self.deadline:
+            return self.fail("Demo quá 180 giây. Xem nhật ký để kiểm tra.")
+        if self.stage == "tracker" and 0 in self.live:
+            self.stage = "seeds"
+            self.start(1)
+            self.start(2)
+        elif self.stage == "seeds" and {1, 2} <= self.live:
+            self.stage = "receive"
+            self.start(3)
+        elif self.stage == "receive" and len(self.parts[3]) >= self.total*.4:
+            self.crash()
+            self.stage = "fallback"
+        elif self.stage == "fallback" and 3 in self.done:
+            if not self.failover or set(self.parts[3].values()) != {1, 2}:
+                return self.fail("Chưa ghi nhận đủ hai nguồn và sự kiện failover.")
+            self.stage = "expire"
+            self.manager.stop(2)
+            self.expire = now+6
+            self.note("Peer C đã ghép đúng • Chờ hết TTL của hai Seeder gốc")
+        elif self.stage == "expire" and now >= self.expire and not {1, 2}.intersection(self.manager.jobs):
+            self.stage = "reshare"
+            self.start(4)
+        elif self.stage == "reshare" and 4 in self.done:
+            self.stage = ""
+            if set(self.parts[4].values()) != {3} or len(self.parts[4]) != self.total:
+                return self.fail("Chưa xác minh đủ chunk từ C sang D.")
+            for i in (3, 4):
+                path = self.folder / NAMES[i] / self.meta["file_id"] / "completed" / self.source.name
+                if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != self.meta["file_id"]:
+                    return self.fail("Tệp đầu ra sai SHA-256.")
+            self.note("Demo đạt  •  A và B → C  •  Chuyển nguồn thành công  •  C → D  •  Hai tệp đúng SHA-256")
+
+    def tick(self):
+        now = time.monotonic()
+        if self.stopping:
+            if not any(self.manager.jobs):
+                if 0 in self.manager.jobs:
+                    if 0 not in self.manager.cancelled:
+                        self.manager.stop(0)
+                elif not self.busy:
+                    self.stopping = False
+                    self.note("Đã dừng tất cả")
+                    if self.closing:
+                        self.close()
+                        return
+        elif self.stage:
+            self.advance(now)
+        self.graph.update()
+        self.temp.setEnabled(not self.manager.jobs and not self.stage)
+        self.demo_btn.setEnabled(not (self.manager.jobs or self.stage or self.busy or self.stopping))
+        for i, (port, rate, workers, status, action) in enumerate(self.rows):
+            running = i in self.manager.jobs
+            for field in (port, rate, workers):
+                field.setEnabled(not running and not self.stage)
+            status.setText(self.states[i])
+            action.setEnabled(not self.stage and not self.stopping)
+            action.setText("Dừng" if running else "Bật" if i < 3 else "Tải và seed")
+        self.metrics[0].setText(f"{len(self.live - {0})} / 4")
+        self.metrics[3].setText(str(sum(len(x) for x in self.parts.values())))
+        for i, (summary, plot) in self.maps.items():
+            count = len(self.parts[i])
+            summary.setText(f"{count} / {self.total} chunk   •   {count*100/max(1,self.total):.0f}%   •   {self.states[i]}")
+            plot.update()
+        elapsed = now-self.last_tick
+        if elapsed >= 1:
+            self.last_tick = now
+            sample = tuple(sum(series)/elapsed/1024 for series in (self.rx, self.tx))
+            self.history.append(sample)
+            for index, value in enumerate(sample, 1):
+                self.metrics[index].setText(f"{value:.0f} KiB/s")
+            rows = []
+            for (receiver, source), (score, seen) in sorted(self.credits.items(), key=lambda x: (x[0][0], -x[1][0])):
+                if now-seen < 60:
+                    rows.append(f"{NAMES[receiver]}  ←  {source}     •     {score/1024:.1f} KiB    •    cập nhật {now-seen:.0f}s trước")
+            self.ranks.setText("\n".join(rows) or "Chưa có đóng góp gần đây")
+            self.rx, self.tx = [0]*5, [0]*5
+            self.speed.update()
+
+    def closeEvent(self, event):
+        if self.manager.jobs or self.busy:
+            event.ignore()
+            self.closing = True
+            self.stop_all()
+        else:
+            event.accept()
+
+
+def run():
+    app = QApplication(sys.argv)
+    app.setFont(QFont("Segoe UI", 10))
+    window = Studio()
+    window.show()
+    sys.exit(app.exec())
+
