@@ -266,6 +266,12 @@ class Studio(QMainWindow):
 
     def fail(self, message):
         self.busy = False
+        if self.stage and self.source:
+            try:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                (self.folder / "failed.log").write_text("\n".join(self.lines) + "\n" + message, encoding="utf8")
+            except OSError:
+                pass
         self.stage = ""
         self.note("Cần kiểm tra • " + message)
 

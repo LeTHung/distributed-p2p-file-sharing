@@ -2,6 +2,9 @@ import sys
 
 
 def worker():
+    # Frozen Python ignores PYTHONIOENCODING. The supervisor always reads UTF-8.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="backslashreplace", line_buffering=True)
     import _thread
     import threading
     from tracker import server
