@@ -11,3 +11,6 @@ shared/
 *.part
 *.torrent.json
 .agents
+build/
+dist/
+P2P-Studio.spec

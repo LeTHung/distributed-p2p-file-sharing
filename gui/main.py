@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -11,7 +12,7 @@ from uuid import uuid4
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
+    QApplication, QCheckBox, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QPushButton,
     QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
@@ -196,6 +197,8 @@ class Studio(QMainWindow):
         transfers.addWidget(button("Mở thư mục kết quả", self.open_folder))
         panel = card(tft, "Đóng góp đã xác minh")
         panel.addWidget(label("Điểm được tính riêng tại mỗi peer từ số byte nhận đúng hash trong hai cửa sổ 30 giây. Khi có tranh chấp, ba lượt ưu tiên điểm cao và lượt thứ tư dành cho peer chờ lâu nhất.", "muted"))
+        self.bandwidth = label("Đang chờ dữ liệu", "muted")
+        panel.addWidget(self.bandwidth)
         self.ranks = label("Đang chờ dữ liệu")
         panel.addWidget(self.ranks)
         self.grants = QPlainTextEdit()
@@ -275,7 +278,7 @@ class Studio(QMainWindow):
         self.prepare(None)
 
     def prepare(self, path):
-        if self.busy or any(self.manager.jobs):
+        if self.busy or any(self.manager.jobs) or self.stage not in ("", "file"):
             self.note("Dừng các peer trước khi đổi tệp.")
             return
         self.busy = True
@@ -316,7 +319,7 @@ class Studio(QMainWindow):
             self.start(0)
 
     def export(self):
-        if not self.source or self.busy:
+        if not self.source or self.busy or self.stage:
             return self.note("Hãy chọn một tệp trước.")
         name, _ = QFileDialog.getSaveFileName(self, "Xuất metadata", self.source.name+".torrent",
                                                "BitTorrent v1 (*.torrent)")
@@ -497,6 +500,15 @@ class Studio(QMainWindow):
                 path = self.folder / NAMES[i] / self.meta["file_id"] / "completed" / self.source.name
                 if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != self.meta["file_id"]:
                     return self.fail("Tệp đầu ra sai SHA-256.")
+            report = {"file_id": self.meta["file_id"], "bytes": self.meta["file_size"],
+                      "verified": True, "failover": self.failover,
+                      "sources": {NAMES[i]: [NAMES[self.parts[i][j]] for j in range(self.total)]
+                                  for i in (3, 4)}}
+            try:
+                (self.folder / "demo.json").write_text(json.dumps(report, indent=2), encoding="utf8")
+                (self.folder / "events.log").write_text("\n".join(self.lines), encoding="utf8")
+            except OSError as error:
+                return self.fail(str(error))
             self.note("Demo đạt  •  A và B → C  •  Chuyển nguồn thành công  •  C → D  •  Hai tệp đúng SHA-256")
 
     def tick(self):
@@ -542,6 +554,8 @@ class Studio(QMainWindow):
                 if now-seen < 60:
                     rows.append(f"{NAMES[receiver]}  ←  {source}     •     {score/1024:.1f} KiB    •    cập nhật {now-seen:.0f}s trước")
             self.ranks.setText("\n".join(rows) or "Chưa có đóng góp gần đây")
+            self.bandwidth.setText("Gửi trong giây vừa qua   •   " + "    ".join(
+                f"{NAMES[i]}  {self.tx[i]/elapsed/1024:.0f} KiB/s" for i in range(1, 5)))
             self.rx, self.tx = [0]*5, [0]*5
             self.speed.update()
 
@@ -559,5 +573,7 @@ def run():
     app.setFont(QFont("Segoe UI", 10))
     window = Studio()
     window.show()
+    if '--demo' in sys.argv:
+        QTimer.singleShot(250, window.demo)
     sys.exit(app.exec())
 

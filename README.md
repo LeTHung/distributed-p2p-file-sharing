@@ -145,16 +145,30 @@ và [kết quả đã đo](docs/UPLOADER_WEEK4_RESULTS.md).
 
 ## P2P Studio trên Windows
 
-Nhấp đúp **P2P-Studio.cmd** sau khi tạo .venv. Nếu PostgreSQL local đang tắt,
-chọn dùng cụm tạm cho phiên demo (cần PostgreSQL 18 trong Program Files).
-Đóng cửa sổ để dừng các tiến trình và dọn cụm tạm. Tệp đã tải vẫn ở downloads.
+Mở **P2P-Studio.cmd** sau khi tạo .venv và cài requirements.txt.
+Để đóng gói, cài PyInstaller 6.22.3 trong .venv, chạy `./build-studio.ps1`
+từ PowerShell, rồi mở `dist/P2P-Studio/P2P-Studio.exe`. Giữ thư mục
+`_internal` cạnh exe khi sao chép. Thư mục ứng dụng cần cho phép ghi dữ liệu.
 
-1. Chọn **Tạo mẫu 8 MiB** hoặc chọn tệp, rồi bật Tracker và đợi trạng thái đang phục vụ.
-2. Chọn giới hạn băng thông trước khi bật từng nguồn. Bật Seeder A và B, đợi cả hai sẵn sàng.
-3. Bấm **Tải và chia sẻ** trên Peer C. Mỗi ô màu biểu diễn một chunk đã qua kiểm tra.
-4. Khi có vài chunk, chọn **Ngắt đột ngột Seeder A**. Xem FAILOVER, chờ C ghép xong.
-5. Dừng B, đợi hết TTL của A, rồi tải bằng D để chứng minh C chia sẻ lại tệp.
-   Mở kết quả để xem tệp dưới thư mục của từng peer. Dùng nút Dừng cho các peer trước khi dừng Tracker.
+**Chạy demo** tự tạo tệp 2 MiB, khởi động PostgreSQL 18 tạm (cần cài trong
+Program Files), Tracker và hai Seeder. Peer C tải từ hai nguồn. Khoảng 40%,
+ứng dụng ngắt A và kiểm tra C chuyển sang B. Khi C ghép xong, B dừng và ứng dụng
+chờ hết TTL trước khi D tải từ C. Kết quả yêu cầu cả hai SHA-256 khớp nguồn.
+Mở **Tệp chia sẻ → Mở kết quả** để xem demo.json, events.log và hai bản tải.
+Bấm **Dừng tất cả** trước khi chạy lại. Đóng cửa sổ sẽ dừng các tiến trình
+và dọn cụm PostgreSQL tạm. File tải nằm dưới downloads của ứng dụng.
+
+**Thao tác thủ công**
+
+1. Vào Tệp chia sẻ, chọn file hoặc tạo mẫu 8 MiB. Vào Quản lý peer, chỉnh cổng,
+   rate và worker trước khi bật. Bỏ chọn PostgreSQL tạm nếu dùng database đã
+   cấu hình trong .env cạnh ứng dụng. Bật Tracker rồi chờ trạng thái trực tuyến.
+2. Bật A và B, chờ đăng ký rồi bấm Tải và seed ở C hoặc D. Truyền dữ liệu hiển thị
+   các chunk đã xác minh theo nguồn, mỗi ô có thể gộp nhiều chunk với file lớn.
+3. Tổng quan hiển thị tốc độ theo byte gửi xong và byte đã xác minh trong từng
+   khoảng lấy mẫu. Đường chuyển động là sự kiện nhận chunk thành công.
+4. Tit-for-Tat hiển thị điểm ở lần cập nhật gần nhất và các lượt cấp khi có
+   cạnh tranh. Nhật ký hỗ trợ lọc theo peer, heartbeat, FAILOVER, TFT và lưu ra tệp.
 
 ### Chính sách trao đổi
 
