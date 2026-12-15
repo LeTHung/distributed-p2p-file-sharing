@@ -1,4 +1,6 @@
 import hashlib
+import socket
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
@@ -12,10 +14,11 @@ from uuid import uuid4
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QFileDialog, QFrame, QGridLayout,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QPushButton,
     QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
+from peer.uploader import tracker_request
 from common.metadata import build_metadata, torrent_bytes
 from gui.process_manager import Manager, NAMES, ROOT
 from gui.visuals import Plot
@@ -62,6 +65,7 @@ class Studio(QMainWindow):
         self.manager.ended.connect(self.ended)
         self.manager.prepared.connect(self.prepared)
         self.manager.failed.connect(self.fail)
+        self.manager.catalog.connect(self.show_catalog)
         self.live, self.lost = set(), set()
         self.states = ["Đã tắt"] * 5
         self.edges, self.beats, self.credits = {}, {}, {}
@@ -116,6 +120,10 @@ class Studio(QMainWindow):
         self.title = label("", "title")
         header.addWidget(self.title, 1)
         header.addWidget(button("Dừng tất cả", self.stop_all))
+        self.role = QComboBox()
+        self.role.addItems(["Demo một máy", "LAN · Tracker", "LAN · Seeder A", "LAN · Seeder B",
+                            "LAN · Peer C", "LAN · Peer D"])
+        header.addWidget(self.role)
         self.demo_btn = button("▶   Chạy demo", self.demo, "primary")
         header.addWidget(self.demo_btn)
         self.banner = label("Chạy demo tự động hoặc chọn tệp và bật từng peer trong Quản lý peer.", "banner")
@@ -160,6 +168,31 @@ class Studio(QMainWindow):
         panel.addWidget(label("Mỗi chunk dài tối đa 128 KiB. Tệp .torrent v1 dùng SHA-1 cho piece. Mạng nội bộ xác minh bằng SHA-256.", "muted"))
         panel.addWidget(button("Cấu hình và bật peer  →", lambda: self.show_page(2), "primary"))
         files.addStretch()
+        self.network_box = QFrame()
+        self.network_box.setObjectName("card")
+        peers.addWidget(self.network_box)
+        fields = QGridLayout(self.network_box)
+        self.local_ip = QComboBox()
+        self.local_ip.setEditable(True)
+        try:
+            addresses = socket.gethostbyname_ex(socket.gethostname())[2]
+        except OSError:
+            addresses = []
+        self.local_ip.addItems(sorted((ip for ip in addresses if not ip.startswith(("127.", "169.254."))),
+                                      key=lambda ip: not ip.startswith("192.168.")))
+        self.tracker_ip = QLineEdit()
+        self.tracker_ip.setPlaceholderText("IP máy chạy Tracker")
+        fields.addWidget(label("IP máy này"), 0, 0)
+        fields.addWidget(self.local_ip, 0, 1)
+        fields.addWidget(label("IP Tracker"), 0, 2)
+        fields.addWidget(self.tracker_ip, 0, 3)
+        self.refresh = button("Lấy danh sách tệp", self.fetch_catalog)
+        self.catalog = QComboBox()
+        self.catalog.setMinimumWidth(180)
+        self.catalog.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        fields.addWidget(self.refresh, 1, 0)
+        fields.addWidget(self.catalog, 1, 1, 1, 3)
+        self.network_box.hide()
         panel = card(peers, "Tiến trình trên máy này")
         self.temp = QCheckBox("PostgreSQL 18 tạm cho demo (bỏ chọn để dùng .env)")
         self.temp.setChecked(True)
@@ -182,7 +215,11 @@ class Studio(QMainWindow):
             for c, item in enumerate([label(name), port, rate, workers, status, action]):
                 grid.addWidget(item if i or c not in (2, 3) else label("—"), i+1, c)
         panel.addWidget(label("Rate 0 cho phép gửi không giới hạn. Worker của Peer C và D điều khiển tải song song.", "muted"))
-        panel.addWidget(button("Mô phỏng mất kết nối Seeder A", lambda: self.crash(), "danger"))
+        self.crash_btn = button("Mô phỏng mất kết nối Seeder A", self.crash, "danger")
+        panel.addWidget(self.crash_btn)
+        self.role.currentIndexChanged.connect(self.change_role)
+        self.tracker_ip.textChanged.connect(self.catalog.clear)
+        self.rows[0][0].valueChanged.connect(self.catalog.clear)
         peers.addStretch()
         self.maps = {}
         for i in (3, 4):
@@ -284,6 +321,8 @@ class Studio(QMainWindow):
         self.prepare(None)
 
     def prepare(self, path):
+        if self.role.currentIndex() in (1, 4, 5):
+            return self.note("Máy nhận chọn tệp từ Tracker trong Quản lý peer. Chọn vai trò Seeder để mở tệp nguồn.")
         if self.busy or any(self.manager.jobs) or self.stage not in ("", "file"):
             self.note("Dừng các peer trước khi đổi tệp.")
             return
@@ -339,7 +378,7 @@ class Studio(QMainWindow):
                 self.note(str(error))
 
     def open_folder(self):
-        if not self.source:
+        if not self.total:
             return self.note("Hãy chọn một tệp trước.")
         self.folder.mkdir(parents=True, exist_ok=True)
         os.startfile(self.folder)
@@ -361,6 +400,68 @@ class Studio(QMainWindow):
     def filter_logs(self, query):
         self.logs.setPlainText("\n".join(x for x in self.lines if query.casefold() in x.casefold()))
 
+    def change_role(self, role):
+        self.show_page(2)
+        self.network_box.setVisible(bool(role))
+        self.tracker_ip.setEnabled(role > 1)
+        self.refresh.setVisible(role >= 4)
+        self.catalog.setVisible(role >= 4)
+        self.catalog.clear()
+        self.crash_btn.setVisible(role in (0, 2))
+        self.temp.setVisible(role < 2)
+        self.demo_btn.setVisible(not role)
+        self.live.clear()
+        self.lost.clear()
+        self.states = ["Máy khác" if role and j+1 != role else "Đã tắt" for j in range(5)]
+        self.parts = {3: {}, 4: {}}
+        self.done.clear()
+        self.credits.clear()
+        self.beats.clear()
+        self.edges.clear()
+        self.source = None
+        self.total = 0
+        self.file_info.setText("Chưa chọn tệp")
+        self.note(["Chọn tệp hoặc chạy demo tự động.",
+                   "Chọn IP mạng LAN của máy này, bật Tracker và gửi IP cùng cổng cho nhóm.",
+                   "Nhập IP Tracker, chọn tệp trong Tệp chia sẻ rồi bật Seeder A.",
+                   "Nhập IP Tracker, chọn cùng tệp với A rồi bật Seeder B.",
+                   "Nhập IP Tracker, lấy danh sách tệp rồi chọn Tải và seed.",
+                   "Nhập IP Tracker, lấy danh sách tệp rồi chọn Tải và seed."][role])
+        self.tick()
+
+    def addresses(self):
+        local = IPv4Address(self.local_ip.currentText().strip())
+        tracker = local if self.role.currentIndex() == 1 else IPv4Address(self.tracker_ip.text().strip())
+        if any(ip.is_unspecified or ip.is_multicast or ip.is_loopback for ip in (local, tracker)):
+            raise ValueError("Chọn địa chỉ IPv4 LAN của từng máy.")
+        with socket.socket() as probe:
+            probe.bind((str(local), 0))
+        return str(local), str(tracker)
+
+    def fetch_catalog(self):
+        try:
+            _, host = self.addresses()
+        except (ValueError, OSError) as error:
+            return self.fail(str(error))
+        endpoint = host, self.rows[0][0].value()
+        self.catalog.clear()
+        self.busy = True
+        self.note("Đang hỏi Tracker…")
+        def fetch():
+            try:
+                result = tracker_request(endpoint, {"type": "list_files"}, 5)
+                self.manager.catalog.emit(result["files"])
+            except Exception as error:
+                self.manager.failed.emit(f"Không lấy được danh sách từ {host} ({type(error).__name__})")
+        threading.Thread(target=fetch, daemon=True).start()
+
+    def show_catalog(self, items):
+        self.busy = False
+        for item in items:
+            self.catalog.addItem(f"{item['file_name']}  •  {item['total_chunks']} chunk  •  {item['file_id'][:10]}", item)
+        self.states[0] = "Đã phản hồi"
+        self.note(f"Tracker trả về {len(items)} tệp có nguồn đang hoạt động.")
+
     def toggle(self, i):
         if self.stage or self.stopping:
             return self.note("Dừng demo trước khi điều khiển thủ công.")
@@ -374,12 +475,32 @@ class Studio(QMainWindow):
     def start(self, i):
         if self.busy or i in self.manager.jobs:
             return
-        if i and (0 not in self.live or not self.source):
+        role = self.role.currentIndex()
+        local = tracker = "127.0.0.1"
+        if role:
+            if role != i+1:
+                return self.fail("Chọn đúng vai trò trên máy này.")
+            try:
+                local, tracker = self.addresses()
+            except (ValueError, OSError) as error:
+                return self.fail(str(error))
+            if 0 < i < 3 and not self.source:
+                return self.fail("Chọn tệp để chia sẻ trước.")
+            if i >= 3:
+                item = self.catalog.currentData()
+                if not item:
+                    return self.fail("Lấy danh sách và chọn tệp từ Tracker trước.")
+                if not self.total or self.meta["file_id"] != item["file_id"]:
+                    self.folder = ROOT / "downloads" / uuid4().hex[:10]
+                self.meta = item
+                self.total = item["total_chunks"]
+                self.file_info.setText(f"{item['file_name']}\nSHA-256  {item['file_id']}")
+        if not role and i and (0 not in self.live or not self.source):
             return self.fail("Chọn tệp và chờ Tracker sẵn sàng.")
-        if i >= 3 and not (self.live - {0, i}):
+        if not role and i >= 3 and not (self.live - {0, i}):
             return self.fail("Bật ít nhất một nguồn trước khi tải.")
         port, rate, workers, _, _ = self.rows[i]
-        env = {"TRACKER_HOST": "127.0.0.1", "TRACKER_PORT": str(self.rows[0][0].value())}
+        env = {"TRACKER_HOST": tracker, "TRACKER_PORT": str(self.rows[0][0].value())}
         if self.stage:
             env.update(HEARTBEAT_INTERVAL_SECONDS="1", PEER_TTL_SECONDS="5",
                        TRACKER_CLEANUP_INTERVAL_SECONDS="1")
@@ -392,6 +513,8 @@ class Studio(QMainWindow):
                 self.done.discard(i)
                 args = ["peer", self.meta["file_id"], "--serve-port", str(port.value()),
                         "--output-dir", str(self.folder / NAMES[i])]
+            if role:
+                args += ["--host" if i <= 2 else "--serve-host", local, "--advertise-host", local]
             args += ["--peer-id", IDS[i], "--upload-rate", str(rate.value()*1024),
                      "--workers", str(workers.value())]
         self.states[i] = "Đang bật"
@@ -428,8 +551,19 @@ class Studio(QMainWindow):
         now = time.monotonic()
         if "listening=" in line or "Tracker listening at" in line or "Sharing verified chunks peer_id=" in line:
             self.live.add(i)
+            if i and self.role.currentIndex():
+                self.states[0] = "Đã phản hồi"
             self.states[i] = "Đang tải" if i >= 3 else "Trực tuyến"
             self.note(NAMES[i] + " đã kết nối")
+        if self.role.currentIndex() and ("RPC register_peer" in line or "RPC heartbeat" in line):
+            for j, name in enumerate(IDS[1:], 1):
+                if name in line:
+                    self.states[j] = "Đã đăng ký"
+                    self.beats[j] = now
+        if "RPC unregister_peer" in line:
+            for j, name in enumerate(IDS[1:], 1):
+                if name in line:
+                    self.states[j] = "Đã rời"
         if "RPC heartbeat" in line:
             for j, name in enumerate(IDS):
                 if name in line:
@@ -440,6 +574,8 @@ class Studio(QMainWindow):
         match = re.search(r"Chunk (\d+) OK ← Seeder (\S+)", line)
         if i >= 3 and match and match[2] in IDS:
             idx, src = int(match[1]), IDS.index(match[2])
+            if self.role.currentIndex():
+                self.states[src] = "Đã gửi"
             self.parts[i][idx] = src
             self.edges[src, i] = now
             self.rx[i] += min(CHUNK, self.meta["file_size"]-CHUNK*idx)
@@ -532,17 +668,21 @@ class Studio(QMainWindow):
                         return
         elif self.stage:
             self.advance(now)
+        role = self.role.currentIndex()
+        idle = not (self.manager.jobs or self.busy or self.stopping or self.stage)
+        self.role.setEnabled(idle)
+        self.network_box.setEnabled(idle)
         self.graph.update()
         self.temp.setEnabled(not self.manager.jobs and not self.stage)
         self.demo_btn.setEnabled(not (self.manager.jobs or self.stage or self.busy or self.stopping))
         for i, (port, rate, workers, status, action) in enumerate(self.rows):
             running = i in self.manager.jobs
             for field in (port, rate, workers):
-                field.setEnabled(not running and not self.stage)
-            status.setText(self.states[i])
-            action.setEnabled(not self.stage and not self.stopping)
+                field.setEnabled(not running and not self.stage and (not role or role == i+1 or (not i and field is port and idle)))
+            status.setText(self.states[i] if role in (0, i+1) else "Máy khác")
+            action.setEnabled(not self.busy and not self.stage and not self.stopping and role in (0, i+1))
             action.setText("Dừng" if running else "Bật" if i < 3 else "Tải và seed")
-        self.metrics[0].setText(f"{len(self.live - {0})} / 4")
+        self.metrics[0].setText(("1 local" if self.live else "0 local") if role else f"{len(self.live - {0})} / 4")
         self.metrics[3].setText(str(sum(len(x) for x in self.parts.values())))
         for i, (summary, plot) in self.maps.items():
             count = len(self.parts[i])

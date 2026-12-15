@@ -190,3 +190,26 @@ python -m common.metadata FILE --chunk-size 131072 --output FILE.torrent.
 Đuôi .torrent.json vẫn dùng SHA-256 và giao thức Tracker TCP riêng của nhóm.
 Dashboard dùng file nguồn và Tracker nội bộ để truyền dữ liệu. Việc xuất
 metainfo không cung cấp kết nối tới swarm BitTorrent bên ngoài.
+
+### Chạy phân tán trên ba máy Windows
+
+Mỗi thành viên giải nén ứng dụng trên máy riêng, chạy P2P-Studio-LAN.exe
+và chọn vai trò ở thanh trên. Cả nhóm cùng LAN, dùng cùng cổng Tracker.
+Trong danh sách IP máy này, chọn địa chỉ Wi-Fi/Ethernet mà các máy khác
+truy cập được. Cho phép các cổng TCP tương ứng trên mạng riêng của nhóm.
+
+| Máy | Chọn vai trò | Cách chạy |
+|---|---|---|
+| Huỳnh | LAN · Tracker | Chọn IP máy Huỳnh, bật Tracker ở cổng 9000. Gửi IP và cổng cho nhóm. Chỉ máy này cần PostgreSQL. |
+| Tiến Hưng | LAN · Seeder A | Điền IP Tracker, chọn tệp trong Tệp chia sẻ. Bật Seeder A ở cổng 7001 và chờ đăng ký. |
+| Bảo Hưng | LAN · Peer C | Điền IP Tracker, bấm Lấy danh sách tệp, chọn tệp và bấm Tải và seed. Peer C phục vụ lại chunk đã xác minh trên cổng 7003. |
+
+Dữ liệu đi trực tiếp từ máy Tiến Hưng đến máy Bảo Hưng. Để kiểm tra chia sẻ lại,
+đợi C hoàn tất rồi dừng A. Trên máy Tiến Hưng chọn LAN · Peer D (7004), lấy lại
+danh sách và tải từ C. Kiểm tra SHA-256 ở thư mục kết quả mới.
+
+Để diễn tập failover khi C đang tải cần thêm nguồn B (7002) giữ cùng nội dung.
+Có thể mở cửa sổ thứ hai trên máy Huỳnh, chọn LAN · Seeder B và chọn cùng file.
+Khi A và B cùng đăng ký, bắt đầu tải trên C rồi ngắt A giữa chừng.
+Mỗi vai trò A/B/C/D dùng một định danh riêng trong phiên. Trạng thái trên
+mỗi cửa sổ phản ánh tiến trình cục bộ và những sự kiện máy đó quan sát được.

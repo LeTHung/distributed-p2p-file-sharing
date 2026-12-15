@@ -18,6 +18,7 @@ class Manager(QObject):
     line = Signal(int, str)
     ended = Signal(int, int)
     prepared = Signal(object)
+    catalog = Signal(object)
     failed = Signal(str)
 
     def __init__(self):
