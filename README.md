@@ -142,3 +142,37 @@ Exit code 0 chỉ khi mọi request đúng hash và các kiểm tra capacity đ�
 Đây là benchmark uploader trên loopback; không thay thế bài demo Tracker–peer
 thật hoặc video bảo vệ. Xem [hướng dẫn trình bày Seeder tuần 4](peer/UPLOADER_WEEK4.md)
 và [kết quả đã đo](docs/UPLOADER_WEEK4_RESULTS.md).
+
+## P2P Studio trên Windows
+
+Nhấp đúp **P2P-Studio.cmd** sau khi tạo .venv. Nếu PostgreSQL local đang tắt,
+chọn dùng cụm tạm cho phiên demo (cần PostgreSQL 18 trong Program Files).
+Đóng cửa sổ để dừng các tiến trình và dọn cụm tạm. Tệp đã tải vẫn ở downloads.
+
+1. Chọn **Tạo mẫu 8 MiB** hoặc chọn tệp, rồi bật Tracker và đợi trạng thái đang phục vụ.
+2. Chọn giới hạn băng thông trước khi bật từng nguồn. Bật Seeder A và B, đợi cả hai sẵn sàng.
+3. Bấm **Tải và chia sẻ** trên Peer C. Mỗi ô màu biểu diễn một chunk đã qua kiểm tra.
+4. Khi có vài chunk, chọn **Ngắt đột ngột Seeder A**. Xem FAILOVER, chờ C ghép xong.
+5. Dừng B, đợi hết TTL của A, rồi tải bằng D để chứng minh C chia sẻ lại tệp.
+   Mở kết quả để xem tệp dưới thư mục của từng peer. Dùng nút Dừng cho các peer trước khi dừng Tracker.
+
+### Chính sách trao đổi
+
+Peer vừa tải vừa chia sẻ gửi peer_id trong get_chunk. Trường này tùy chọn,
+dùng danh tính tự khai trong môi trường demo. Mỗi peer cộng số byte nhận từ
+từng nguồn sau khi kiểm tra hash và ghi chunk thành công. Điểm là tổng byte
+của cửa sổ 30 giây hiện tại và cửa sổ ngay trước đó, lưu trong bộ nhớ theo phiên.
+Khi giới hạn upload dương, ba trong bốn lượt gửi block ưu tiên điểm cao nhất,
+lượt thứ tư chọn người đợi lâu nhất. Đồng điểm dùng FIFO. Rate 0 bỏ pacing
+và ưu tiên. Peer chỉ seed từ file gốc thường có điểm bằng nhau.
+Log TFT credit thể hiện đóng góp và TFT grant thể hiện quyết định khi tranh chấp.
+Để kiểm tra xếp hạng, chạy python -m unittest discover -s tests -p test_reciprocity.py.
+
+### Metadata
+
+Xuất .torrent tạo metainfo BitTorrent v1 dạng bencode cho một tệp, dùng SHA-1
+từng piece, không cấu hình tracker công cộng. CLI tương đương là
+python -m common.metadata FILE --chunk-size 131072 --output FILE.torrent.
+Đuôi .torrent.json vẫn dùng SHA-256 và giao thức Tracker TCP riêng của nhóm.
+Dashboard dùng file nguồn và Tracker nội bộ để truyền dữ liệu. Việc xuất
+metainfo không cung cấp kết nối tới swarm BitTorrent bên ngoài.

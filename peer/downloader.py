@@ -92,6 +92,7 @@ def fetch_chunk_from_peer(
     timeout: float = 5.0,
     *,
     expected_length: int | None = None,
+    requester_id: str | None = None,
 ) -> bytes:
     """2. Kết nối tới Seeder, gửi 'get_chunk', nhận JSON Header và đọc đúng số byte nhị phân."""
     request_id = str(uuid.uuid4())
@@ -102,6 +103,8 @@ def fetch_chunk_from_peer(
         "chunk_index": chunk_index,
     }
 
+    if requester_id:
+        payload["peer_id"] = requester_id
     try:
         with socket.create_connection(peer_address, timeout=timeout) as sock:
             send_json(sock, payload)
@@ -386,7 +389,7 @@ def _download_chunk_from_peer(
         )
         data = fetch_chunk_from_peer(
             (host, port), file_id, chunk_index,
-            timeout=timeout, expected_length=expected_length,
+            timeout=timeout, expected_length=expected_length, requester_id=local_peer_id,
         )
         if not verify_chunk_integrity(data, expected_hash, expected_length):
             LOG.warning(
@@ -397,6 +400,7 @@ def _download_chunk_from_peer(
         save_chunk(data, target_part)
         if sharing is not None:
             sharing.add_chunk(chunk_index)
+            sharing.server.upload_policy.record_verified(peer_id, len(data))
         LOG.info(
             "[Worker] Chunk %d OK ← Seeder %s (%s:%d)",
             chunk_index, peer_id, host, port,
@@ -656,6 +660,7 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=4,
                         help="Number of parallel download workers (default: 4)")
     parser.add_argument("--peer-id", "--peer_id", dest="peer_id", help="Keep sharing verified chunks after full download")
+    parser.add_argument("--upload-rate", type=int, default=1048576, help="Sharing bytes/s (0: unlimited)")
     parser.add_argument("--serve-port", type=int, default=7003, help="Listening port when --peer-id is set")
     parser.add_argument("--serve-host", default="127.0.0.1")
     parser.add_argument("--advertise-host")
@@ -711,7 +716,7 @@ def main() -> None:
                 metadata = query_tracker(tracker_addr, args.file_id)["file"]
                 with ChunkSharing(tracker_addr, metadata, args.output_dir / args.file_id,
                                   args.peer_id, host=args.serve_host, port=args.serve_port,
-                                  advertise_host=args.advertise_host,
+                                  advertise_host=args.advertise_host, upload_rate=args.upload_rate,
                                   interval=settings.heartbeat_interval_seconds,
                                   timeout=settings.socket_timeout_seconds) as local:
                     saved = download_full_file(args.file_id, args.output_dir, tracker_addr,

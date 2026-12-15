@@ -1,7 +1,7 @@
 """Streaming SHA-256 metadata using the team's JSON field names.
 
 Usage: python -m common.metadata FILE --chunk-size 1048576 --output FILE.torrent.json
-The output is JSON metadata for this project, not BitTorrent's bencoded format.
+Use --output FILE.torrent for BitTorrent v1 bencoded metainfo.
 """
 
 from __future__ import annotations
@@ -69,6 +69,24 @@ def build_metadata(path: str | Path, chunk_size: int = 1024 * 1024) -> dict[str,
     return metadata
 
 
+def torrent_bytes(path: Path, chunk_size: int) -> bytes:
+    """Single-file v1 metainfo, trackerless. Project RPC uses separate SHA-256 metadata."""
+    import bencodepy
+    if not 1 <= chunk_size <= 2**31 - 1:
+        raise ValueError("invalid piece length")
+    pieces = bytearray()
+    length = 0
+    with path.open("rb") as source:
+        while block := source.read(chunk_size):
+            pieces.extend(hashlib.sha1(block).digest())
+            length += len(block)
+    if not length:
+        raise ValueError("Torrent requires a non-empty file")
+    info = {b"length": length, b"name": path.name.encode("utf-8"),
+            b"piece length": chunk_size, b"pieces": bytes(pieces)}
+    return bencodepy.encode({b"info": info, b"nodes": []})
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path)
@@ -76,6 +94,11 @@ def main() -> None:
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     try:
+        if args.output and args.output.suffix.lower() == ".torrent":
+            payload = torrent_bytes(args.file, args.chunk_size)
+            with args.output.open("xb") as output:
+                output.write(payload)
+            return
         encoded = json.dumps(build_metadata(args.file, args.chunk_size), ensure_ascii=False, indent=2)
         if args.output:
             with args.output.open("x", encoding="utf-8") as output:

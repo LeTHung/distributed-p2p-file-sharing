@@ -91,6 +91,10 @@ class ChunkHandler(socketserver.BaseRequestHandler):
                     type(request.get("chunk_index")) is not int):
                 self.error(request_id, "INVALID_REQUEST", "Expected get_chunk with request_id, file_id, chunk_index")
                 return
+            requester = request.get("peer_id", "anonymous")
+            if not isinstance(requester, str) or not requester.isprintable() or not 1 <= len(requester) <= 256:
+                self.error(request_id, "INVALID_REQUEST", "Invalid peer_id")
+                return
             shared = self.server.shared_file
             if request["file_id"] != shared.file_id:
                 self.error(request_id, "FILE_NOT_FOUND", "File is not shared by this Seeder")
@@ -111,7 +115,7 @@ class ChunkHandler(socketserver.BaseRequestHandler):
             self.request.settimeout(self.server.timeout_seconds)
             started = time.monotonic()
             LOG.info("Upload started chunk=%s bytes=%s request_id=%s", request["chunk_index"], len(data), request_id)
-            self.server.upload_policy.send(self.request, data)
+            self.server.upload_policy.send(self.request, data, requester)
             self.server.metrics.sent(len(data))
             LOG.info("Sent chunk=%s bytes=%s elapsed=%.3fs rate_limit=%sB/s request_id=%s",
                      request["chunk_index"], len(data), time.monotonic() - started,
