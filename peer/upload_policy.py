@@ -41,6 +41,11 @@ class UploadPolicy:
             self._received[peer_id] = (current + size, previous)
             LOG.info("TFT credit peer=%s verified_bytes=%d", peer_id, current + previous + size)
 
+    def scores(self):
+        with self._turn:
+            self._rotate()
+            return {peer: sum(pair) for peer, pair in self._received.items()}
+
     def _next(self):
         # Every fourth block gives the oldest waiter a turn, even with zero credit.
         if self._round % 4 == 3:

@@ -10,7 +10,7 @@ from common.metadata import HASH, validate_metadata
 from tracker.errors import RequestError
 
 TYPES = {"register_peer", "register_file", "announce_chunks", "get_peers",
-         "heartbeat", "unregister_peer", "list_files"}
+         "heartbeat", "unregister_peer", "list_files", "network_status"}
 
 
 def validate_request(request: dict[str, Any]) -> dict[str, Any]:

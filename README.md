@@ -4,6 +4,14 @@
 
 Hệ thống cho phép nhiều peer cùng chia sẻ một file theo từng chunk. Tracker trung tâm chỉ quản lý metadata và directory peer/chunk bằng PostgreSQL; dữ liệu chunk truyền trực tiếp giữa các peer qua TCP.
 
+## Chạy trên mạng LAN
+
+Xem [hướng dẫn và biên bản nghiệm thu ba laptop](LAN_DEMO.md). Chọn **Tracker** hoặc **Peer** trên thanh đầu. Mỗi Peer sử dụng một ID và cổng cho nhiều tệp đồng thời. Màn hình **Demo một máy** giữ kịch bản A/B/C/D để kiểm thử tự động.
+
+RPC `network_status` dùng cùng khung JSON với `list_files`. Kết quả có `ttl` tính bằng giây và `nodes` với peer_id, host, port, age, files, chunks. Age là tuổi lần cập nhật gần nhất, files và chunks là số tệp và chunk đã công bố. Sơ đồ hiển thị tối đa 6 peer đăng ký, bảng hiển thị toàn bộ danh sách trả về. Lưu lượng và quyết định Tit-for-Tat lấy từ phiên Peer cục bộ.
+
+**Nhập .torrent** hỗ trợ một file v1 đã có nguồn trên Tracker nội bộ, cỡ piece bằng cỡ chunk (mặc định 128 KiB). Trường mở rộng x-sha256 nằm ngoài info. Nếu thiếu, ứng dụng tìm bản ghi duy nhất theo tên, kích thước và cỡ piece. Peer dùng SHA-256 của hệ thống và kiểm tra thêm SHA-1 từng piece trước khi ghi. Giới hạn metadata nhập 8 MiB. Không hỗ trợ torrent nhiều file, DHT hoặc tracker BitTorrent công cộng.
+
 ## Phân công
 
 | Thành viên | Vai trò | Phạm vi chính |
@@ -147,10 +155,10 @@ và [kết quả đã đo](docs/UPLOADER_WEEK4_RESULTS.md).
 
 Mở **P2P-Studio.cmd** sau khi tạo .venv và cài requirements.txt.
 Để đóng gói, cài PyInstaller 6.22.3 trong .venv, chạy `./build-studio.ps1`
-từ PowerShell, rồi mở `dist/P2P-Studio/P2P-Studio.exe`. Giữ thư mục
+từ PowerShell, rồi mở `dist/P2P-Workspace/P2P-Workspace.exe`. Giữ thư mục
 `_internal` cạnh exe khi sao chép. Thư mục ứng dụng cần cho phép ghi dữ liệu.
 
-**Chạy demo** tự tạo tệp 2 MiB, khởi động PostgreSQL 18 tạm (cần cài trong
+Trong **Demo một máy**, nút **Chạy demo** tự tạo tệp 2 MiB, khởi động PostgreSQL 18 tạm (cần cài trong
 Program Files), Tracker và hai Seeder. Peer C tải từ hai nguồn. Khoảng 40%,
 ứng dụng ngắt A và kiểm tra C chuyển sang B. Khi C ghép xong, B dừng và ứng dụng
 chờ hết TTL trước khi D tải từ C. Kết quả yêu cầu cả hai SHA-256 khớp nguồn.
@@ -158,7 +166,7 @@ Mở **Tệp chia sẻ → Mở kết quả** để xem demo.json, events.log v�
 Bấm **Dừng tất cả** trước khi chạy lại. Đóng cửa sổ sẽ dừng các tiến trình
 và dọn cụm PostgreSQL tạm. File tải nằm dưới downloads của ứng dụng.
 
-**Thao tác thủ công**
+**Thao tác thủ công trong cửa sổ Demo một máy**
 
 1. Vào Tệp chia sẻ, chọn file hoặc tạo mẫu 8 MiB. Vào Quản lý peer, chỉnh cổng,
    rate và worker trước khi bật. Bỏ chọn PostgreSQL tạm nếu dùng database đã
@@ -190,26 +198,3 @@ python -m common.metadata FILE --chunk-size 131072 --output FILE.torrent.
 Đuôi .torrent.json vẫn dùng SHA-256 và giao thức Tracker TCP riêng của nhóm.
 Dashboard dùng file nguồn và Tracker nội bộ để truyền dữ liệu. Việc xuất
 metainfo không cung cấp kết nối tới swarm BitTorrent bên ngoài.
-
-### Chạy phân tán trên ba máy Windows
-
-Mỗi thành viên giải nén ứng dụng trên máy riêng, chạy P2P-Studio-LAN.exe
-và chọn vai trò ở thanh trên. Cả nhóm cùng LAN, dùng cùng cổng Tracker.
-Trong danh sách IP máy này, chọn địa chỉ Wi-Fi/Ethernet mà các máy khác
-truy cập được. Cho phép các cổng TCP tương ứng trên mạng riêng của nhóm.
-
-| Máy | Chọn vai trò | Cách chạy |
-|---|---|---|
-| Huỳnh | LAN · Tracker | Chọn IP máy Huỳnh, bật Tracker ở cổng 9000. Gửi IP và cổng cho nhóm. Chỉ máy này cần PostgreSQL. |
-| Tiến Hưng | LAN · Seeder A | Điền IP Tracker, chọn tệp trong Tệp chia sẻ. Bật Seeder A ở cổng 7001 và chờ đăng ký. |
-| Bảo Hưng | LAN · Peer C | Điền IP Tracker, bấm Lấy danh sách tệp, chọn tệp và bấm Tải và seed. Peer C phục vụ lại chunk đã xác minh trên cổng 7003. |
-
-Dữ liệu đi trực tiếp từ máy Tiến Hưng đến máy Bảo Hưng. Để kiểm tra chia sẻ lại,
-đợi C hoàn tất rồi dừng A. Trên máy Tiến Hưng chọn LAN · Peer D (7004), lấy lại
-danh sách và tải từ C. Kiểm tra SHA-256 ở thư mục kết quả mới.
-
-Để diễn tập failover khi C đang tải cần thêm nguồn B (7002) giữ cùng nội dung.
-Có thể mở cửa sổ thứ hai trên máy Huỳnh, chọn LAN · Seeder B và chọn cùng file.
-Khi A và B cùng đăng ký, bắt đầu tải trên C rồi ngắt A giữa chừng.
-Mỗi vai trò A/B/C/D dùng một định danh riêng trong phiên. Trạng thái trên
-mỗi cửa sổ phản ánh tiến trình cục bộ và những sự kiện máy đó quan sát được.

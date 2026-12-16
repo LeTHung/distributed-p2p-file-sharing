@@ -96,7 +96,9 @@ class ChunkHandler(socketserver.BaseRequestHandler):
                 self.error(request_id, "INVALID_REQUEST", "Invalid peer_id")
                 return
             shared = self.server.shared_file
-            if request["file_id"] != shared.file_id:
+            if isinstance(shared, dict):
+                shared = shared.get(request["file_id"])
+            if shared is None or request["file_id"] != shared.file_id:
                 self.error(request_id, "FILE_NOT_FOUND", "File is not shared by this Seeder")
                 return
             try:

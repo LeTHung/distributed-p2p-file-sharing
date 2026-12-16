@@ -153,3 +153,13 @@ class Directory:
                              AND p.last_seen > clock_timestamp() - %s * INTERVAL '1 second')
                            ORDER BY f.file_name,f.file_id""", (self.ttl,)).fetchall()
         return {"files": [self._public_file(row) for row in rows]}
+
+    def _network_status(self, conn, r):
+        peers = conn.execute("""
+            SELECT p.peer_id, host(p.host) AS host, p.port,
+                   greatest(0, extract(epoch FROM clock_timestamp()-p.last_seen)::int) AS age,
+                   count(DISTINCT pc.file_id) AS files, count(pc.chunk_index) AS chunks
+            FROM peers p LEFT JOIN peer_chunks pc USING (peer_id)
+            WHERE p.status='active' AND p.last_seen > clock_timestamp() - %s * INTERVAL '1 second'
+            GROUP BY p.peer_id ORDER BY p.peer_id""", (self.ttl,)).fetchall()
+        return {"nodes": peers, "ttl": self.ttl}

@@ -397,6 +397,8 @@ def _download_chunk_from_peer(
                 chunk_index, peer_id,
             )
             return False
+        if sharing is not None and hasattr(sharing, "verify_piece"):
+            sharing.verify_piece(chunk_index, data)
         save_chunk(data, target_part)
         if sharing is not None:
             sharing.add_chunk(chunk_index)
@@ -480,6 +482,8 @@ def _download_file_chunk(
 
     for attempt in range(max_retries + 1):
         for candidate in candidate_peers:
+            if sharing is not None and hasattr(sharing, "check_active"):
+                sharing.check_active()
             if _download_chunk_from_peer(
                 chunk_index, file_id, candidate, exp_hash, exp_len, target_part,
                 tracker_address, peer_id, timeout, sharing=sharing,

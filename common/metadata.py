@@ -74,17 +74,19 @@ def torrent_bytes(path: Path, chunk_size: int) -> bytes:
     import bencodepy
     if not 1 <= chunk_size <= 2**31 - 1:
         raise ValueError("invalid piece length")
+    digest = hashlib.sha256()
     pieces = bytearray()
     length = 0
     with path.open("rb") as source:
         while block := source.read(chunk_size):
+            digest.update(block)
             pieces.extend(hashlib.sha1(block).digest())
             length += len(block)
     if not length:
         raise ValueError("Torrent requires a non-empty file")
     info = {b"length": length, b"name": path.name.encode("utf-8"),
             b"piece length": chunk_size, b"pieces": bytes(pieces)}
-    return bencodepy.encode({b"info": info, b"nodes": []})
+    return bencodepy.encode({b"info": info, b"nodes": [], b"x-sha256": digest.hexdigest().encode()})
 
 
 def main() -> None:
@@ -111,3 +113,29 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+def read_torrent(path: Path, files: list[dict]):
+    """Resolve one v1 file against the LAN catalog. Verify pieces during transfer."""
+    import bencodepy
+    if path.stat().st_size > 8 * 1024 * 1024:
+        raise ValueError("Metadata vượt 8 MiB")
+    try:
+        raw = path.read_bytes()
+        doc = bencodepy.decode(raw)
+        info = doc[b"info"]
+        name = info[b"name"].decode("utf8")
+        size, block = info[b"length"], info[b"piece length"]
+        pieces = info[b"pieces"]
+        digest = doc.get(b"x-sha256", b"").decode("ascii")
+        if (b"files" in info or type(size) is not int or size <= 0 or
+                type(block) is not int or block <= 0 or not isinstance(pieces, bytes)
+                or len(pieces) != 20 * ((size + block - 1) // block)
+                or bencodepy.encode(doc) != raw):
+            raise ValueError()
+    except Exception as exc:
+        raise ValueError("Cần .torrent v1 hợp lệ cho một tệp") from exc
+    matches = [f for f in files if f["file_size"] == size and f["chunk_size"] == block
+               and (f["file_id"] == digest if digest else f["file_name"] == name)]
+    if len(matches) != 1:
+        raise ValueError("Không tìm được duy nhất một tệp cùng kích thước và cỡ piece trên Tracker")
+    return matches[0], pieces
