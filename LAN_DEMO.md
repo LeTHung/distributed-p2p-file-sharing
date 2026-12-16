@@ -1,6 +1,6 @@
 # Nghiệm thu P2P Workspace trên ba laptop
 
-Trạng thái ban đầu **chờ chạy thực tế**. Dùng ba laptop Windows riêng, cùng phiên bản ứng dụng. Mỗi máy giải nén ZIP vào thư mục có quyền ghi, giữ nguyên `_internal` cạnh `P2P-Workspace.exe`. Mở ứng dụng bằng cách nhấp đúp. Chỉ dùng mạng LAN riêng có cho phép các máy kết nối trực tiếp. Giao thức demo dùng danh tính tự khai, truyền TCP không mã hóa. Chọn tệp mẫu không nhạy cảm.
+Trạng thái ban đầu **chờ chạy thực tế**. Dùng ba laptop Windows riêng, cùng phiên bản ứng dụng. Mỗi máy giải nén ZIP vào thư mục có quyền ghi, giữ nguyên `_internal` cạnh `P2P-Workspace.exe`. Nhấp đúp **P2P-Workspace.exe** để chọn Tracker hoặc Peer. File **Demo-mot-may.cmd** chỉ dành cho kiểm thử tự động trên một máy có PostgreSQL 18. Chỉ dùng mạng LAN riêng có cho phép các máy kết nối trực tiếp. Giao thức demo dùng danh tính tự khai, truyền TCP không mã hóa. Chọn tệp mẫu không nhạy cảm.
 
 ## 1. Kết nối
 
