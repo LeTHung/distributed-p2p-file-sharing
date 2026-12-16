@@ -1,2 +1,4 @@
 psycopg[binary]>=3.2,<4
 python-dotenv>=1.0,<2
+bencodepy==0.9.5
+PySide6-Essentials>=6.8,<7

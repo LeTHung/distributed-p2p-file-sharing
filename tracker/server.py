@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import signal
 import socket
 import socketserver
@@ -48,6 +49,8 @@ class TrackerHandler(socketserver.BaseRequestHandler):
             request_id = None
         try:
             result = self.server.directory.execute(validate_request(request))
+            if os.getenv("P2P_STUDIO"):
+                LOG.info("RPC %s peer=%r", request["type"], request.get("peer_id"))
             response = {**result, "request_id": request_id, "ok": True}
         except RequestError as error:
             if error.code == "INVALID_REQUEST" and request_id is None:

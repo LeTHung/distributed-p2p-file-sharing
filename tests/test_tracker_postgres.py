@@ -648,3 +648,35 @@ class PostgreSQLTests(unittest.TestCase):
             self.assertEqual(result["file"], self.metadata)
         with self.connect() as conn:
             self.assertEqual(conn.execute("SELECT count(*) AS n FROM chunks").fetchone()["n"], 3)
+
+    def test_studio_multifile(self):
+        from contextlib import ExitStack
+        from common.metadata import read_torrent, torrent_bytes
+        from peer.node import Node
+        with running_server(self.directory) as tracker, tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            nodes = []
+            for name in ("Hưng", "Hưng", "Huỳnh"):
+                node = Node(tracker.server_address, "127.0.0.1", 0, name, tmp, rate=0, interval=1)
+                stack.callback(node.close)
+                nodes.append(node)
+            a, b, c = nodes
+            source = []
+            for i in range(3):
+                path = Path(tmp)/f"demo{i}.bin"
+                path.write_bytes(os.urandom(270000))
+                task = (a if i < 2 else b).share(path)
+                source.append((path, task.store.file_id))
+            self.assertEqual(len(a.rpc("network_status")["nodes"]), 3)
+            torrent = Path(tmp)/"demo.torrent"
+            torrent.write_bytes(torrent_bytes(source[0][0], 131072))
+            meta, pieces = read_torrent(torrent, c.rpc("list_files")["files"])
+            with ThreadPoolExecutor(3) as pool:
+                jobs = [pool.submit(b.download, meta["file_id"], pieces),
+                        pool.submit(b.download, source[1][1]), pool.submit(a.download, source[2][1])]
+                for job, (path, _) in zip(jobs, source):
+                    self.assertEqual(job.result().read_bytes(), path.read_bytes())
+            a.close()
+            self.assertEqual(c.download(source[1][1]).read_bytes(), source[1][0].read_bytes())
+            with self.assertRaisesRegex(ValueError, "SHA-1"):
+                c.download(meta["file_id"], bytes(len(pieces)))
+            self.assertFalse(c.tasks[meta["file_id"]].available())

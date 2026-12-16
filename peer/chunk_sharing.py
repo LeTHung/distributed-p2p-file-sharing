@@ -63,7 +63,8 @@ class ChunkStore:
 
 class ChunkSharing:
     def __init__(self, tracker, metadata, directory, peer_id, *, host="127.0.0.1", port=0,
-                 advertise_host=None, interval=5, timeout=5.0):
+                 advertise_host=None, interval=5, timeout=5.0, upload_rate=1048576):
+        self.upload_rate = upload_rate
         name = metadata["file_name"]
         if (Path(name).name != name or "/" in name or "\\" in name or ":" in name or name in (".", "..")):
             raise ValueError("Chunk store requires a safe display filename")
@@ -109,7 +110,8 @@ class ChunkSharing:
                 LOG.warning("Sharing registration recovery failed peer_id=%s", self.peer_id)
 
     def __enter__(self):
-        self.server = UploaderServer((self.host, self.port), self.store, self.timeout, max_workers=2)
+        self.server = UploaderServer((self.host, self.port), self.store, self.timeout, max_workers=2,
+                                     upload_rate=self.upload_rate)
         self.thread = threading.Thread(target=self.server.serve_forever, name="leecher-chunk-server")
         self.thread.start()
         try:

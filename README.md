@@ -4,6 +4,14 @@
 
 Hệ thống cho phép nhiều peer cùng chia sẻ một file theo từng chunk. Tracker trung tâm chỉ quản lý metadata và directory peer/chunk bằng PostgreSQL; dữ liệu chunk truyền trực tiếp giữa các peer qua TCP.
 
+## Chạy trên mạng LAN
+
+Xem [hướng dẫn và biên bản nghiệm thu ba laptop](LAN_DEMO.md). Chọn **Tracker** hoặc **Peer** trên thanh đầu. Mỗi Peer sử dụng một ID và cổng cho nhiều tệp đồng thời. Màn hình **Demo một máy** giữ kịch bản A/B/C/D để kiểm thử tự động.
+
+RPC `network_status` dùng cùng khung JSON với `list_files`. Kết quả có `ttl` tính bằng giây và `nodes` với peer_id, host, port, age, files, chunks. Age là tuổi lần cập nhật gần nhất, files và chunks là số tệp và chunk đã công bố. Sơ đồ hiển thị tối đa 6 peer đăng ký, bảng hiển thị toàn bộ danh sách trả về. Lưu lượng và quyết định Tit-for-Tat lấy từ phiên Peer cục bộ.
+
+**Nhập .torrent** hỗ trợ một file v1 đã có nguồn trên Tracker nội bộ, cỡ piece bằng cỡ chunk (mặc định 128 KiB). Trường mở rộng x-sha256 nằm ngoài info. Nếu thiếu, ứng dụng tìm bản ghi duy nhất theo tên, kích thước và cỡ piece. Peer dùng SHA-256 của hệ thống và kiểm tra thêm SHA-1 từng piece trước khi ghi. Giới hạn metadata nhập 8 MiB. Không hỗ trợ torrent nhiều file, DHT hoặc tracker BitTorrent công cộng.
+
 ## Phân công
 
 | Thành viên | Vai trò | Phạm vi chính |
@@ -142,3 +150,51 @@ Exit code 0 chỉ khi mọi request đúng hash và các kiểm tra capacity đ�
 Đây là benchmark uploader trên loopback; không thay thế bài demo Tracker–peer
 thật hoặc video bảo vệ. Xem [hướng dẫn trình bày Seeder tuần 4](peer/UPLOADER_WEEK4.md)
 và [kết quả đã đo](docs/UPLOADER_WEEK4_RESULTS.md).
+
+## P2P Studio trên Windows
+
+Mở **P2P-Studio.cmd** sau khi tạo .venv và cài requirements.txt.
+Để đóng gói, cài PyInstaller 6.22.3 trong .venv, chạy `./build-studio.ps1`
+từ PowerShell, rồi mở `dist/P2P-Workspace/P2P-Workspace.exe`. Giữ thư mục
+`_internal` cạnh exe khi sao chép. Thư mục ứng dụng cần cho phép ghi dữ liệu.
+
+Trong **Demo một máy**, nút **Chạy demo** tự tạo tệp 2 MiB, khởi động PostgreSQL 18 tạm (cần cài trong
+Program Files), Tracker và hai Seeder. Peer C tải từ hai nguồn. Khoảng 40%,
+ứng dụng ngắt A và kiểm tra C chuyển sang B. Khi C ghép xong, B dừng và ứng dụng
+chờ hết TTL trước khi D tải từ C. Kết quả yêu cầu cả hai SHA-256 khớp nguồn.
+Mở **Tệp chia sẻ → Mở kết quả** để xem demo.json, events.log và hai bản tải.
+Bấm **Dừng tất cả** trước khi chạy lại. Đóng cửa sổ sẽ dừng các tiến trình
+và dọn cụm PostgreSQL tạm. File tải nằm dưới downloads của ứng dụng.
+
+**Thao tác thủ công trong cửa sổ Demo một máy**
+
+1. Vào Tệp chia sẻ, chọn file hoặc tạo mẫu 8 MiB. Vào Quản lý peer, chỉnh cổng,
+   rate và worker trước khi bật. Bỏ chọn PostgreSQL tạm nếu dùng database đã
+   cấu hình trong .env cạnh ứng dụng. Bật Tracker rồi chờ trạng thái trực tuyến.
+2. Bật A và B, chờ đăng ký rồi bấm Tải và seed ở C hoặc D. Truyền dữ liệu hiển thị
+   các chunk đã xác minh theo nguồn, mỗi ô có thể gộp nhiều chunk với file lớn.
+3. Tổng quan hiển thị tốc độ theo byte gửi xong và byte đã xác minh trong từng
+   khoảng lấy mẫu. Đường chuyển động là sự kiện nhận chunk thành công.
+4. Tit-for-Tat hiển thị điểm ở lần cập nhật gần nhất và các lượt cấp khi có
+   cạnh tranh. Nhật ký hỗ trợ lọc theo peer, heartbeat, FAILOVER, TFT và lưu ra tệp.
+
+### Chính sách trao đổi
+
+Peer vừa tải vừa chia sẻ gửi peer_id trong get_chunk. Trường này tùy chọn,
+dùng danh tính tự khai trong môi trường demo. Mỗi peer cộng số byte nhận từ
+từng nguồn sau khi kiểm tra hash và ghi chunk thành công. Điểm là tổng byte
+của cửa sổ 30 giây hiện tại và cửa sổ ngay trước đó, lưu trong bộ nhớ theo phiên.
+Khi giới hạn upload dương, ba trong bốn lượt gửi block ưu tiên điểm cao nhất,
+lượt thứ tư chọn người đợi lâu nhất. Đồng điểm dùng FIFO. Rate 0 bỏ pacing
+và ưu tiên. Peer chỉ seed từ file gốc thường có điểm bằng nhau.
+Log TFT credit thể hiện đóng góp và TFT grant thể hiện quyết định khi tranh chấp.
+Để kiểm tra xếp hạng, chạy python -m unittest discover -s tests -p test_reciprocity.py.
+
+### Metadata
+
+Xuất .torrent tạo metainfo BitTorrent v1 dạng bencode cho một tệp, dùng SHA-1
+từng piece, không cấu hình tracker công cộng. CLI tương đương là
+python -m common.metadata FILE --chunk-size 131072 --output FILE.torrent.
+Đuôi .torrent.json vẫn dùng SHA-256 và giao thức Tracker TCP riêng của nhóm.
+Dashboard dùng file nguồn và Tracker nội bộ để truyền dữ liệu. Việc xuất
+metainfo không cung cấp kết nối tới swarm BitTorrent bên ngoài.

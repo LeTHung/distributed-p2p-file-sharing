@@ -97,6 +97,10 @@ class UploaderPoolTests(unittest.TestCase):
                 finally:
                     release.set()
                 job.result(timeout=4)
+        # The client can receive the last byte before the server finishes
+        # shutdown_request. Wait for actual slot recovery, with a hard bound.
+        self.assertTrue(server._slots.acquire(timeout=2), "Worker slot was not returned")
+        server._slots.release()
         self.download(server, 1)
 
     def test_slow_client_does_not_block_another_worker(self):
