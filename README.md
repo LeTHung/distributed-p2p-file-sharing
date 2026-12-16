@@ -4,6 +4,13 @@
 
 Hệ thống cho phép nhiều peer cùng chia sẻ một file theo từng chunk. Tracker trung tâm chỉ quản lý metadata và directory peer/chunk bằng PostgreSQL; dữ liệu chunk truyền trực tiếp giữa các peer qua TCP.
 
+## Bộ demo Windows cho nhóm
+
+Tải [P2P-Workspace.zip và Bo-demo-Nhom6.zip](https://github.com/LeTHung/distributed-p2p-file-sharing/releases/tag/demo-2026-12-17) từ mục Assets của bản thử nghiệm. Giải nén cả hai. Mở `KICH_BAN_DEMO.html` trong bộ mẫu bằng trình duyệt để chọn một laptop, ba laptop cùng LAN hoặc ba laptop qua Radmin VPN. Chạy `P2P-Workspace.exe` để thao tác thủ công hoặc `Demo-mot-may.cmd` để chạy tự động trên máy có PostgreSQL 18.
+
+- [Kịch bản và phân công từng thành viên](KICH_BAN_DEMO.html)
+- [Đánh giá chức năng và các mục cần nghiệm thu](REVIEW_NGHIEM_THU.md)
+
 ## Chạy trên mạng LAN
 
 Xem [hướng dẫn và biên bản nghiệm thu ba laptop](LAN_DEMO.md). Chọn **Tracker** hoặc **Peer** trên thanh đầu. Mỗi Peer sử dụng một ID và cổng cho nhiều tệp đồng thời. Muốn chạy thử A/B/C/D trên một máy, nhấp đúp **Demo-mot-may.cmd** cạnh ứng dụng.
