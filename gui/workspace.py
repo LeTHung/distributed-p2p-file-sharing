@@ -149,7 +149,7 @@ class Workspace(QMainWindow):
         brand.setStyleSheet("font: bold 18pt 'Segoe UI'")
         self.mode = QComboBox()
         self.mode.addItems(["Peer", "Tracker"])
-        row(layout, brand, "Không gian", self.mode, button("Demo một máy", self.demo))
+        row(layout, brand, "Không gian", self.mode)
         self.local = QComboBox()
         self.local.setEditable(True)
         try:
@@ -235,13 +235,6 @@ class Workspace(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(2000)
-
-    def demo(self):
-        from gui.main import Studio
-        if not hasattr(self, "legacy"):
-            self.legacy = Studio()
-        self.legacy.show()
-        self.legacy.raise_()
 
     def configure(self):
         tracker = bool(self.mode.currentIndex())
@@ -483,9 +476,6 @@ class Workspace(QMainWindow):
 
 
 def run():
-    if "--demo" in sys.argv:
-        from gui.main import run as demo
-        return demo()
     app = QApplication(sys.argv)
     app.setFont(QFont("Segoe UI", 10))
     window = Workspace()

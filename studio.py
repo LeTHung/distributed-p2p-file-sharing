@@ -22,6 +22,9 @@ def worker():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--worker"]:
         worker()
+    elif "--demo" in sys.argv:
+        from gui.main import run
+        run()
     else:
         from gui.workspace import run
         run()

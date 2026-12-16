@@ -6,7 +6,7 @@ Hệ thống cho phép nhiều peer cùng chia sẻ một file theo từng chunk
 
 ## Chạy trên mạng LAN
 
-Xem [hướng dẫn và biên bản nghiệm thu ba laptop](LAN_DEMO.md). Chọn **Tracker** hoặc **Peer** trên thanh đầu. Mỗi Peer sử dụng một ID và cổng cho nhiều tệp đồng thời. Màn hình **Demo một máy** giữ kịch bản A/B/C/D để kiểm thử tự động.
+Xem [hướng dẫn và biên bản nghiệm thu ba laptop](LAN_DEMO.md). Chọn **Tracker** hoặc **Peer** trên thanh đầu. Mỗi Peer sử dụng một ID và cổng cho nhiều tệp đồng thời. Muốn chạy thử A/B/C/D trên một máy, nhấp đúp **Demo-mot-may.cmd** cạnh ứng dụng.
 
 RPC `network_status` dùng cùng khung JSON với `list_files`. Kết quả có `ttl` tính bằng giây và `nodes` với peer_id, host, port, age, files, chunks. Age là tuổi lần cập nhật gần nhất, files và chunks là số tệp và chunk đã công bố. Sơ đồ hiển thị tối đa 6 peer đăng ký, bảng hiển thị toàn bộ danh sách trả về. Lưu lượng và quyết định Tit-for-Tat lấy từ phiên Peer cục bộ.
 
@@ -158,7 +158,7 @@ Mở **P2P-Studio.cmd** sau khi tạo .venv và cài requirements.txt.
 từ PowerShell, rồi mở `dist/P2P-Workspace/P2P-Workspace.exe`. Giữ thư mục
 `_internal` cạnh exe khi sao chép. Thư mục ứng dụng cần cho phép ghi dữ liệu.
 
-Trong **Demo một máy**, nút **Chạy demo** tự tạo tệp 2 MiB, khởi động PostgreSQL 18 tạm (cần cài trong
+**Demo-mot-may.cmd** mở cửa sổ riêng và tự chạy kịch bản trên máy này. Khi chạy từ mã nguồn, dùng file cùng tên ở thư mục gốc sau khi cài môi trường. Kịch bản tự tạo tệp 2 MiB, khởi động PostgreSQL 18 tạm (cần cài trong
 Program Files), Tracker và hai Seeder. Peer C tải từ hai nguồn. Khoảng 40%,
 ứng dụng ngắt A và kiểm tra C chuyển sang B. Khi C ghép xong, B dừng và ứng dụng
 chờ hết TTL trước khi D tải từ C. Kết quả yêu cầu cả hai SHA-256 khớp nguồn.

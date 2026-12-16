@@ -58,7 +58,7 @@ def card(layout, title, stretch=0):
 class Studio(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("P2P Studio  ·  Nhóm 6")
+        self.setWindowTitle("P2P Studio  ·  Demo một máy")
         self.resize(1220, 810)
         self.manager = Manager()
         self.manager.line.connect(self.event_line)
