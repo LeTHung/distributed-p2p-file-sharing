@@ -171,6 +171,18 @@ class TrackerTCPTests(unittest.TestCase):
         self.assertTrue(any("error_code=INVALID_REQUEST" in entry and "ProtocolError" in entry
                             for entry in captured.output))
 
+    def test_unpaired_surrogates_return_invalid_request_and_allow_next_client(self):
+        for field in ("request_id", "peer_id"):
+            request = {"type": "heartbeat", "request_id": "valid", "peer_id": "peer", field: "\ud800"}
+            data = json.dumps(request).encode("ascii")
+            with self.subTest(field=field), socket.create_connection(self.address, timeout=2) as sock:
+                sock.sendall(struct.pack("!I", len(data)) + data)
+                response = recv_json(sock, timeout=2)
+                self.assertEqual(response["error_code"], "INVALID_REQUEST")
+                self.assertEqual(response["request_id"], None if field == "request_id" else "valid")
+                self.assertEqual(sock.recv(1), b"")
+        self.assertTrue(rpc(self.address, {"type": "list_files"})["ok"])
+
     def test_t01_missing_request_id_returns_null_and_logs_invalid_request(self):
         with self.assertLogs("tracker.server", level="WARNING") as captured:
             with socket.create_connection(self.address, timeout=2) as sock:

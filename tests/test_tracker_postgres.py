@@ -100,6 +100,23 @@ class PostgreSQLTests(unittest.TestCase):
         self.assertEqual([p["peer_id"] for p in r["peers"]], ["b"])
         self.assertEqual(self.request("get_peers", file_id=self.metadata["file_id"], chunk_indexes=[])["peers"], [])
 
+    def test_conflicting_single_chunk_cannot_block_valid_registration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "one.bin"
+            source.write_bytes(b"sample")
+            valid = build_metadata(source, 128)
+        incorrect = deepcopy(valid)
+        incorrect["chunks"][0]["chunk_hash"] = "a" * 64
+        with running_server(self.directory) as server:
+            def register(metadata):
+                return rpc(server.server_address, {"type": "register_file", **metadata})
+
+            query = {"type": "get_peers", "file_id": valid["file_id"]}
+            self.assertEqual(register(incorrect)["error_code"], "INVALID_REQUEST")
+            self.assertEqual(rpc(server.server_address, query)["error_code"], "FILE_NOT_FOUND")
+            self.assertTrue(register(valid)["ok"])
+            self.assertEqual(rpc(server.server_address, query)["file"], valid)
+
     def test_idempotency_conflicts_and_transaction_rollback(self):
         self.request("register_file", **self.metadata)
         self.peer("p", [0, 0])
@@ -214,6 +231,43 @@ class PostgreSQLTests(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT count(*) AS n FROM chunks").fetchone()["n"], 3)
                 self.assertEqual(conn.execute("SELECT count(*) AS n FROM peer_chunks").fetchone()["n"], 0)
 
+    def test_expiry_during_row_lock_wait_rejects_heartbeat_and_announce(self):
+        self.request("register_file", **self.metadata)
+        self.peer("beating")
+        self.peer("announcing")
+        self.directory.ttl = 1
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            with self.connect() as lock:
+                # Move the TTL boundary close to the requests, then lock without
+                # updating the tuples. An UPDATE would trigger a predicate recheck.
+                lock.execute("UPDATE peers SET last_seen=clock_timestamp()")
+                lock.commit()
+                lock.execute("SELECT peer_id FROM peers FOR UPDATE").fetchall()
+                beat = pool.submit(self.request, "heartbeat", peer_id="beating")
+                announce = pool.submit(self.request, "announce_chunks", peer_id="announcing",
+                                       file_id=self.metadata["file_id"], chunk_indexes=[0])
+                deadline = time.monotonic() + 2
+                while True:
+                    lock.execute("SELECT pg_stat_clear_snapshot()")
+                    waiting = lock.execute("""SELECT count(*) AS n FROM pg_stat_activity
+                        WHERE wait_event_type='Lock' AND pg_backend_pid()=ANY(pg_blocking_pids(pid))""")
+                    if waiting.fetchone()["n"] == 2:
+                        break
+                    self.assertLess(time.monotonic(), deadline, "Both requests must wait for the lock")
+                    time.sleep(0.01)
+                remaining = lock.execute("""SELECT extract(epoch FROM
+                    max(last_seen) + INTERVAL '1 second' - clock_timestamp()) AS seconds FROM peers""")
+                seconds = float(remaining.fetchone()["seconds"])
+                self.assertGreater(seconds, 0, "Both requests must start while peers are live")
+                time.sleep(seconds + 0.03)
+            for result in (beat, announce):
+                with self.assertRaises(RequestError) as error:
+                    result.result(5)
+                self.assertEqual(error.exception.code, "PEER_NOT_FOUND")
+        with self.connect() as conn:
+            self.assertIsNone(conn.execute("SELECT 1 FROM peer_chunks").fetchone())
+        self.assertEqual(self.directory.prune_expired(), 2)
+
     def test_prune_does_not_delete_peer_with_uncommitted_heartbeat(self):
         self.peer("racing")
         self.expire("racing")
@@ -263,6 +317,22 @@ class PostgreSQLTests(unittest.TestCase):
             self.assertTrue(done.wait(3))
         with self.connect() as conn:
             self.assertEqual(conn.execute("SELECT count(*) AS n FROM peer_chunks").fetchone()["n"], 0)
+
+    def test_equivalent_ipv6_registration_keeps_chunks_until_address_changes(self):
+        key = self.metadata["file_id"]
+        self.request("register_file", **self.metadata)
+        endpoint = {"peer_id": "ipv6-peer", "port": 7001}
+        self.request("register_peer", host="::7f00:1", **endpoint)
+        self.request("announce_chunks", peer_id=endpoint["peer_id"], file_id=key, chunk_indexes=[0, 2])
+        for host in ("::7f00:1", "::127.0.0.1", "0:0:0:0:0:0:7f00:1"):
+            with self.subTest(host=host):
+                self.request("register_peer", host=host, **endpoint)
+                owners = self.request("get_peers", file_id=key)["peers"]
+                self.assertEqual([(p["peer_id"], p["chunk_indexes"]) for p in owners],
+                                 [(endpoint["peer_id"], [0, 2])])
+        self.request("register_peer", host="::7f00:2", **endpoint)
+        self.assertEqual(self.request("get_peers", file_id=key)["peers"], [])
+        self.assertEqual(self.request("list_files")["files"], [])
 
     def test_rejoining_expired_peer_must_reannounce_ownership(self):
         self.request("register_file", **self.metadata)
@@ -525,6 +595,56 @@ class PostgreSQLTests(unittest.TestCase):
             self.assertEqual(no_sources["file"], self.metadata)
             self.assertEqual(no_sources["peers"], [])
 
+    def test_large_metadata_lookup_keeps_all_hashes_and_ownership(self):
+        from peer.downloader import query_tracker
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "many.bin"
+            source.write_bytes(b"q" * (5500 * 1024))
+            metadata = build_metadata(source, 1024)
+        key = metadata["file_id"]
+        indexes = list(range(5500))
+        with running_server(self.directory) as server:
+            address = server.server_address
+            self.assertTrue(rpc(address, {"type": "register_file", **metadata})["ok"])
+            self.peer("source")
+            self.assertTrue(rpc(address, {"type": "announce_chunks", "file_id": key,
+                                         "peer_id": "source", "chunk_indexes": indexes})["ok"])
+            filtered = rpc(address, {"type": "get_peers", "file_id": key, "chunk_indexes": [0]})
+            self.assertTrue(filtered["ok"], filtered.get("message"))
+            self.assertNotIn("chunks", filtered)
+            self.assertEqual(filtered["file_id"], key)
+            self.assertEqual(filtered["file"], metadata)
+            self.assertEqual(filtered["peers"][0]["chunk_indexes"], [0])
+            full = query_tracker(address, key)
+            self.assertEqual(full["file"], metadata)
+            self.assertEqual(full["peers"][0]["chunk_indexes"], indexes)
+
+    def test_register_rejects_metadata_without_room_for_one_complete_owner(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "too-many.bin"
+            source.write_bytes(b"x" * 10000)
+            metadata = build_metadata(source, 1)
+        with running_server(self.directory) as server:
+            result = rpc(server.server_address, {"type": "register_file", **metadata})
+            self.assertEqual(result["error_code"], "INVALID_REQUEST")
+            self.assertIn("larger chunks", result["message"])
+            lookup = rpc(server.server_address, {"type": "get_peers", "file_id": metadata["file_id"]})
+            self.assertEqual(lookup["error_code"], "FILE_NOT_FOUND")
+
+    def test_unsafe_legacy_name_uses_file_id_without_rewriting_metadata(self):
+        self.request("register_file", **self.metadata)
+        self.peer("source", [0])
+        with self.connect() as conn:
+            conn.execute("UPDATE files SET file_name='NUL.txt'")
+        file_id = self.metadata["file_id"]
+        self.assertEqual(self.request("list_files")["files"][0]["file_name"], file_id)
+        lookup = self.request("get_peers", file_id=file_id)
+        self.assertEqual(lookup["file"]["file_name"], file_id)
+        self.assertEqual(lookup["file_name"], file_id)
+        with self.connect() as conn:
+            self.assertEqual(conn.execute("SELECT file_name FROM files").fetchone()["file_name"], "NUL.txt")
+
     def test_week2_directory_never_returns_legacy_seeder_paths(self):
         self.request("register_file", **self.metadata)
         self.peer("source", [0])
@@ -648,6 +768,46 @@ class PostgreSQLTests(unittest.TestCase):
             self.assertEqual(result["file"], self.metadata)
         with self.connect() as conn:
             self.assertEqual(conn.execute("SELECT count(*) AS n FROM chunks").fetchone()["n"], 3)
+
+    def test_one_seed_to_many_clients_then_redistribution(self):
+        """Chapter 2, exercise 18 with one initial source and real peers on loopback."""
+        from contextlib import ExitStack
+        from common.metadata import read_torrent, torrent_bytes
+        from peer.node import Node
+
+        with running_server(self.directory) as tracker, tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            def start(name):
+                node = Node(tracker.server_address, "127.0.0.1", 0, name, tmp, rate=0, interval=1)
+                stack.callback(node.close)
+                return node
+
+            path = Path(tmp) / "lab18.bin"
+            data = os.urandom(4 * 131072 + 13)
+            path.write_bytes(data)
+            torrent = path.with_suffix(".torrent")
+            torrent.write_bytes(torrent_bytes(path))
+            seed = start("origin")
+            key = seed.share(path).store.file_id
+            clients = [start(f"client-{i}") for i in range(3)]
+            query = {"file_id": key, "chunk_indexes": [0, 4]}
+            owners = clients[0].rpc("get_peers", **query)["peers"]
+            self.assertEqual([p["peer_id"] for p in owners], [seed.peer_id])
+            gate = threading.Barrier(len(clients))
+
+            def receive(node):
+                meta, pieces = read_torrent(torrent, node.rpc("list_files")["files"])
+                gate.wait(timeout=10)
+                return node.download(meta["file_id"], pieces)
+
+            with ThreadPoolExecutor(max_workers=len(clients)) as pool:
+                for result in pool.map(receive, clients):
+                    self.assertEqual(result.read_bytes(), data)
+            seed.close()
+            late = start("late")
+            owners = late.rpc("get_peers", **query)["peers"]
+            self.assertEqual({p["peer_id"] for p in owners}, {c.peer_id for c in clients})
+            self.assertTrue(all(p["chunk_indexes"] == [0, 4] for p in owners))
+            self.assertEqual(late.download(key).read_bytes(), data)
 
     def test_studio_multifile(self):
         from contextlib import ExitStack
