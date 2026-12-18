@@ -16,6 +16,17 @@ from typing import Any
 MAX_JSON_MESSAGE_BYTES = 1_048_576
 
 
+def is_valid_tracker_id(value: object) -> bool:
+    """IDs must survive both the UTF-8 response and PostgreSQL text storage."""
+    if not isinstance(value, str) or len(value) > 256 or not value.strip() or "\0" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 class ProtocolError(Exception):
     """Raised when a socket stream violates the shared control-message format."""
 
@@ -38,8 +49,8 @@ def recv_exact(sock: socket.socket, byte_count: int, *, deadline: float | None =
     return bytes(data)
 
 
-def send_json(sock: socket.socket, payload: dict[str, Any]) -> None:
-    """Serialize and send one control message using the agreed length prefix."""
+def encode_json(payload: dict[str, Any]) -> bytes:
+    """Check the wire size before writing any bytes to a socket."""
     if not isinstance(payload, dict):
         raise ProtocolError("control message must be a JSON object")
     try:
@@ -48,6 +59,12 @@ def send_json(sock: socket.socket, payload: dict[str, Any]) -> None:
         raise ProtocolError("cannot encode JSON control message") from error
     if len(encoded) > MAX_JSON_MESSAGE_BYTES:
         raise ProtocolError("control message exceeds maximum allowed size")
+    return encoded
+
+
+def send_json(sock: socket.socket, payload: dict[str, Any]) -> None:
+    """Serialize and send one control message using the agreed length prefix."""
+    encoded = encode_json(payload)
     sock.sendall(struct.pack("!I", len(encoded)) + encoded)
 
 

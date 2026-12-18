@@ -67,6 +67,17 @@ class PeerHeartbeatTests(unittest.TestCase):
         self.assertEqual(request["peer_id"], "peer-expired")
         self.assertEqual(request["request_id"], raised.exception.request_id)
 
+    def test_success_requires_matching_peer_even_with_matching_request_id(self):
+        directory = RecordingDirectory()
+        server = self.run_server(directory)
+        client = PeerHeartbeat(server.server_address[:2], "expected", interval_seconds=1, timeout_seconds=1)
+        for result in ({}, {"peer_id": "another"}):
+            with self.subTest(result=result), patch.object(directory, "execute", return_value=result):
+                with self.assertRaises(TrackerHeartbeatError) as error:
+                    client.send_once()
+                self.assertEqual(error.exception.error_code, "INVALID_RESPONSE")
+        self.assertEqual(client.send_once()["peer_id"], "expected")
+
     def test_background_error_callback_receives_expired_peer(self):
         directory = RecordingDirectory(reject=True)
         server = self.run_server(directory)
@@ -231,6 +242,9 @@ class PeerHeartbeatTests(unittest.TestCase):
         self.assertFalse(heartbeat.is_running)
 
     def test_rejects_invalid_intervals_and_addresses(self):
+        for peer_id in (" ", "p" * 257, "p\0", "\ud800"):
+            with self.subTest(peer_id=peer_id), self.assertRaises(ValueError):
+                PeerHeartbeat(("127.0.0.1", 9000), peer_id, interval_seconds=1, timeout_seconds=1)
         for interval in (0, -1, float("nan"), True):
             with self.subTest(interval=interval), self.assertRaises(ValueError):
                 PeerHeartbeat(("127.0.0.1", 9000), "peer", interval_seconds=interval, timeout_seconds=1)

@@ -9,7 +9,7 @@ import socket
 import threading
 import uuid
 
-from common.framing import ProtocolError, recv_json, send_json
+from common.framing import ProtocolError, is_valid_tracker_id, recv_json, send_json
 
 LOG = logging.getLogger(__name__)
 
@@ -48,8 +48,8 @@ class PeerHeartbeat:
                 not isinstance(tracker_address[0], str) or not tracker_address[0].strip() or
                 type(tracker_address[1]) is not int or not 1 <= tracker_address[1] <= 65535):
             raise ValueError("tracker_address must contain a host and valid TCP port")
-        if not isinstance(peer_id, str) or not peer_id.strip():
-            raise ValueError("peer_id must be a nonempty string")
+        if not is_valid_tracker_id(peer_id):
+            raise ValueError("peer_id must be a nonempty UTF-8 string of at most 256 characters")
         if (type(interval_seconds) not in (int, float) or not math.isfinite(interval_seconds) or
                 interval_seconds <= 0):
             raise ValueError("interval_seconds must be a positive finite number")
@@ -85,11 +85,13 @@ class PeerHeartbeat:
         except (OSError, EOFError, ProtocolError) as error:
             raise TrackerHeartbeatError(request_id, "TRACKER_UNAVAILABLE") from error
 
-        if response.get("request_id") != request_id:
+        if response.get("request_id") != request_id or type(response.get("ok")) is not bool:
             raise TrackerHeartbeatError(request_id, "INVALID_RESPONSE")
         if response.get("ok") is not True:
             code = response.get("error_code")
             raise TrackerHeartbeatError(request_id, code if isinstance(code, str) and code else "INTERNAL_ERROR")
+        if response.get("peer_id") != self.peer_id:
+            raise TrackerHeartbeatError(request_id, "INVALID_RESPONSE")
         return response
 
     def start(self) -> PeerHeartbeat:
@@ -111,8 +113,8 @@ class PeerHeartbeat:
         if join_timeout is not None and (
                 type(join_timeout) not in (int, float) or not math.isfinite(join_timeout) or join_timeout <= 0):
             raise ValueError("join_timeout must be a positive finite number")
-        self._stop_event.set()
         with self._state_lock:
+            self._stop_event.set()
             thread = self._thread
         if thread is None or thread is threading.current_thread():
             return

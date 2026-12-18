@@ -1,6 +1,6 @@
 # BitTorrent Lite demo guide
 
-This guide gives reproducible Tracker and current Week 1 Seeder/Downloader checks, then identifies remaining work for the full group acceptance demo. The merged base includes Student 2's Seeder lifecycle and Student 3's single-chunk Downloader; it does not yet provide parallel whole-file transfer.
+Run these checks from the project root with the Python environment installed from `requirements.txt`. The current branch supports parallel transfers, failover and sharing verified chunks. The automatic Windows demo needs PostgreSQL 18 under Program Files. For a separate configured PostgreSQL instance, use the manual Tracker and peer commands below.
 
 ## Start Tracker
 
@@ -21,7 +21,7 @@ This guide gives reproducible Tracker and current Week 1 Seeder/Downloader check
 
 ## Run the Student 1 verification suite
 
-Use a disposable PostgreSQL test database and a test role allowed to create/drop a database for the multiprocess E2E test. The test suite creates unique schemas and one uniquely named E2E database, then removes only those test objects.
+Use a disposable PostgreSQL database and a role with `CREATEDB`. Each database test uses its own schema. Each multiprocess test creates and drops a uniquely named database. Adjust the sample DSN for your test environment.
 
 ```powershell
 $env:TRACKER_TEST_DSN = 'host=127.0.0.1 port=5432 dbname=tracker_test user=tracker_test'
@@ -29,7 +29,7 @@ $env:TRACKER_UPLOADER_SOURCE = (Resolve-Path '.\peer\uploader.py').Path
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-To run only the real Tracker–Seeder–Downloader E2E:
+To run the Tracker restart and Uploader recovery scenarios only, use the following commands.
 
 ```powershell
 $env:TRACKER_TEST_DSN = 'host=127.0.0.1 port=5432 dbname=tracker_test user=tracker_test'
@@ -53,7 +53,7 @@ To run only T01's truncated-frame checks (no PostgreSQL DSN is required):
 
 Expected: incomplete prefix/payload, malformed JSON, a missing request ID, and client disconnect are logged as `INVALID_REQUEST`. If the socket can still send, the Tracker replies once with `request_id: null`, `ok: false`, `error_code: "INVALID_REQUEST"`, and a short message, then closes the connection. A later valid client request still succeeds.
 
-This file runs two actual-process E2E scenarios. One restarts the Tracker, waits beyond the test TTL while the Seeder heartbeat runs, runs a controlled chunk probe over all chunks, and asks the actual Downloader CLI to fetch the final short chunk. The second expires the registered peer in its disposable test database after observing a real heartbeat, asserts the Tracker's `PEER_NOT_FOUND` response, checks that the actual Uploader process logs that response and re-registers, verifies the full ownership set appears again, downloads one chunk through the actual Downloader CLI, then sends a graceful interrupt and verifies unregister removed the peer and ownership rows.
+The two cases in `test_tracker_e2e.py` cover restart and recovery. The restart case uses a controlled chunk probe, runs the real Downloader for a short final chunk, then verifies a full download using two Seeders. The recovery case checks registration, `PEER_NOT_FOUND`, re-registration, ownership and graceful shutdown.
 
 The recovery test uses a 2-second heartbeat, 8-second peer TTL, and 60-second cleanup interval only inside its isolated E2E process environment. It first waits for `last_seen` to advance from a real Uploader heartbeat and expires the peer immediately afterward. This makes the `PEER_NOT_FOUND` assertion deterministic while preventing background TTL cleanup from racing the Uploader's recovery. The test drops only its uniquely named database after child processes stop.
 
@@ -72,28 +72,43 @@ $env:TRACKER_TEST_DSN = 'host=127.0.0.1 port=5432 dbname=tracker_test user=track
 
 The heartbeat lifecycle test starts a real Tracker TCP listener, registers a peer and file, keeps the peer alive past a short test TTL, stops the heartbeat sender, then confirms expiry removes the peer and ownership rows without deleting file/chunk metadata.
 
-## Run each current process
+## Chapter 2 exercise 18
 
-Start PostgreSQL using the local PostgreSQL service/cluster for the group. Configure `.env` using `.env.example`, create the `p2p_tracker` database and application role, then run the schema command and Tracker from the repository root:
-
-```powershell
-.\.venv\Scripts\python.exe -m tracker.server --init-db-only
-.\.venv\Scripts\python.exe -m tracker.server
-```
-
-In another terminal, start one actual Seeder/Uploader. Its log prints `file_id`, listening endpoint, and chunk count; keep the source file unchanged while it is sharing:
+Set the disposable `TRACKER_TEST_DSN` described above. Run this command from the repository root.
 
 ```powershell
-.\.venv\Scripts\python.exe -m peer.uploader .\samples\README.md --peer-id seed-a --port 7001 --chunk-size 16
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_tracker_postgres.py -k one_seed_to_many -v
 ```
 
-Use the `file_id` printed by the Seeder to run the current actual Downloader CLI:
+The test starts a TCP Tracker and real peer objects in one Python process, with a separate PostgreSQL server on loopback. One original Seeder publishes a 524301-byte file. Three clients resolve the torrent against the live directory and start downloading together. Each result must match the source byte for byte.
+
+After the Seeder unregisters, a fourth client checks that all three earlier clients advertise chunks 0 and 4 and downloads the entire file from the remaining peers. This exercises the one-to-many distribution goal. The test makes no throughput claim and does not require a Web tracker. For separate OS processes, run the E2E cases above.
+
+## Verify metadata and full-file transfer
+
+Start the Tracker as above. Choose a new, nonempty sample with several 128 KiB pieces. The example creates a unique file in the ignored data directory and exports a matching torrent.
 
 ```powershell
-.\.venv\Scripts\python.exe -m peer.downloader <file_id> --chunk-index 0 --output-dir downloads
+New-Item -ItemType Directory -Force data | Out-Null
+$sample = Join-Path 'data' ([guid]::NewGuid().ToString() + '.bin')
+$bytes = [byte[]]::new(524301)
+[System.Random]::new().NextBytes($bytes)
+[System.IO.File]::WriteAllBytes((Join-Path (Get-Location).Path $sample), $bytes)
+.\.venv\Scripts\python.exe -m common.metadata $sample --output "$sample.torrent"
+.\.venv\Scripts\python.exe -m peer.uploader $sample --peer-id seed-a --port 7001 --chunk-size 131072
 ```
 
-Expected result: the Downloader prints a successful validation and writes `downloads/<file_id>/0.part`; its length and SHA-256 match chunk 0. This command downloads one chunk per invocation. It is not a full-file or parallel-download demo.
+For a second source, run the Uploader command in another terminal with the same sample path, `--peer-id seed-b` and `--port 7002`. The standalone Uploader defaults to 1 MiB, so keep the explicit 131072 when sharing with Workspace. The CLI torrent exporter defaults to 131072. A custom registration requires the same explicit piece size at export. The Tracker address is configured separately.
+
+Connect a Workspace peer to this Tracker and import the generated torrent. Alternatively, for a full download via the CLI, use the file ID printed by the Seeder.
+
+```powershell
+$fileId = Read-Host 'Seeder file_id'
+.\.venv\Scripts\python.exe -m peer.downloader $fileId --workers 2 --output-dir downloads
+Get-ChildItem "downloads/$fileId/completed" -File | Get-FileHash -Algorithm SHA256
+```
+
+Compare the output SHA-256 with `$fileId`. The complete file should contain five pieces with a 13-byte tail. Check the log for both sources. To fetch just the first chunk, add `--chunk-index 0`.
 
 Normal Seeder shutdown unregisters the peer, immediately removing its ownership rows. A hard process loss cannot unregister, so `get_peers`/`list_files` stop exposing the peer at TTL expiry, and the background cleaner later cascades deletion to `peer_chunks`. File and chunk records remain. The PostgreSQL lifecycle tests cover this path with a shortened TTL; avoid forcibly stopping a shared demo Seeder unless the group is deliberately demonstrating crash cleanup.
 
@@ -103,25 +118,16 @@ If a heartbeat returns `PEER_NOT_FOUND`, the peer owner must repeat `register_pe
 
 ## What the automated E2E actually proves
 
-With both test environment variables set, `test_tracker_e2e.py` launches the real Tracker and current checked-in Uploader in separate processes. The restart scenario verifies heartbeat continuity beyond TTL. The recovery scenario forces expiry, observes `PEER_NOT_FOUND` in the real Uploader process, verifies its re-registration and re-announcement in PostgreSQL-backed Tracker results, uses the actual Downloader CLI for one chunk, and verifies normal shutdown unregister. `tests/fixtures/chunk_probe.py` is a controlled test client used by the restart scenario to request and verify all chunks; it is not the Downloader implementation. The actual Downloader assertion in each scenario checks one chunk. These tests do not demonstrate parallel multi-peer scheduling or complete-file reassembly.
+With both environment variables set, full discovery also runs `test_week3_e2e.py`. It interrupts a Seeder during the payload, verifies fallback, waits for expiry and downloads the complete file from the former Leecher. Run that case separately with the command below.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_week3_e2e.py -v
+```
+
+The metadata regressions check CLI export, short final pieces, custom sizes, JSON compatibility, 5500 chunks over TCP and rejection before an unservable registration reaches PostgreSQL. See [PROTOCOL.md](PROTOCOL.md) for compact responses and the 1 MiB limit.
 
 T01 is aligned with the test plan and the null `request_id` rule in the group protocol: the Tracker logs `INVALID_REQUEST`, attempts one error response when possible, and closes the connection. See [PROTOCOL.md](PROTOCOL.md) for the precise behavior and handled send-failure case.
 
-## Latest verification record
+## Verification and demo scope
 
-On 9 November 2026, after the T01 fix, the full suite passed **80 tests, 0 failed, 0 skipped in 64.000 seconds** with PostgreSQL and the checked-in Uploader process configured. Earlier full-suite milestones remain: 76/76 before T01, 75/75 before the heartbeat shutdown-timeout fix, 74/74 before the expiry/recovery E2E, and 70/70 as an earlier historical milestone. The latest focused reruns passed: T01 5/5 in 1.008 seconds, Tracker TCP 16/16 in 3.168 seconds, and heartbeat client 8/8 in 4.474 seconds. The PostgreSQL suite passed 21/21 in 27.732 seconds and both real-process E2Es passed 2/2 in 25.714 seconds in the focused regression run; the final full-suite run reran all cases successfully.
-
-The recovery scenario's test-only environment uses a 2-second heartbeat, 8-second TTL, and 60-second cleanup period. It uses a separate disposable database, verifies a real Uploader process receives `PEER_NOT_FOUND`, re-registers and re-announces all indexes, confirms the actual Downloader CLI retrieves one chunk, then verifies graceful unregister. It is not evidence of parallel or complete-file Downloader behavior.
-
-## Full group demo gate
-
-The current E2E proves one chunk can be retrieved through the merged Tracker, Seeder lifecycle, and Downloader. For final acceptance, extend this to two Seeders and a multi-chunk Leecher run:
-
-1. Start PostgreSQL and the Tracker.
-2. Start two Seeders with different chunk ownership for the same metadata and verify they both appear in `get_peers`.
-3. Start the Leecher and show requests for different chunks going to both Seeder ports at the same time.
-4. Show each chunk hash and the final file SHA-256 matching the source.
-5. Stop one Seeder during a second download. Show a timeout, a Tracker refresh, and successful fallback to the remaining Seeder.
-6. Wait for the configured TTL and show the stopped Seeder absent from `get_peers`, with its `peer_chunks` removed and file metadata retained.
-
-The Week 1 Downloader currently fetches one chunk per invocation, and Student 2's separate Week 2 worker-pool branch is not in this merged base. Label the multi-peer scenario as planned until those later-week features are integrated and exercised. Do not present the single-chunk E2E as evidence of parallel whole-file transfer or mid-transfer failover.
+See [the Tracker handover](TRACKER_WEEK3_4.md) for the current run and the November baseline. Local tests exercise real processes on loopback. For acceptance across machines, follow [LAN_DEMO.md](../LAN_DEMO.md) and record separate results for each network.

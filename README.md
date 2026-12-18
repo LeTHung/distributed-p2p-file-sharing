@@ -4,6 +4,20 @@
 
 Hệ thống cho phép nhiều peer cùng chia sẻ một file theo từng chunk. Tracker trung tâm chỉ quản lý metadata và directory peer/chunk bằng PostgreSQL; dữ liệu chunk truyền trực tiếp giữa các peer qua TCP.
 
+## Đối chiếu Track A với giáo trình
+
+Các số trang dưới đây theo bản in *Distributed Systems: Principles and Paradigms*, Tanenbaum và Van Steen, ấn bản 2.
+
+| Nội dung | Cách nhóm triển khai | Bằng chứng |
+|---|---|---|
+| Mục 2.2.3, Hình 2-14, tr. 53–54 và Lecture 01, slide 16 | Peer hỏi Tracker để tìm nguồn theo `file_id` và chỉ số chunk. Peer kết nối trực tiếp đến nguồn để lấy dữ liệu. | `test_week2_get_peers_returns_nested_metadata_and_requested_intersections` và `test_tracker_e2e.py` |
+| Bài thực hành 18, tr. 68 | Một Seeder ban đầu cung cấp file cho ba client cùng tải. Khi Seeder rời mạng, client đến sau lấy file từ các peer đã tải xong. | [Cách chạy bài 18](docs/DEMO_GUIDE.md#chapter-2-exercise-18) |
+| Lecture 02, slide 12 và 19 | TCP truyền JSON UTF-8 với tiền tố độ dài 4 byte big-endian. Tracker trả địa chỉ hiện tại của nguồn. | `common/framing.py` và `tests/test_tracker_tcp.py` |
+| Mục 3.1.2, Hình 3-3, tr. 77 và Lecture 04, slide 5 | Tracker giới hạn số luồng xử lý đồng thời. Uploader của Student 2 nhận kết nối rồi giao cho nhóm worker đọc và gửi chunk. | `test_real_tcp_concurrent_registration_heartbeat_and_queries` và `test_uploader_pool.py` |
+| Mục 3.4, tr. 91 và Lecture 04, slide 8 | Peer gửi heartbeat mỗi 5 giây. Sau 20 giây không gia hạn, Tracker ẩn peer khỏi truy vấn. Tác vụ dọn dẹp xóa peer và quyền sở hữu chunk, giữ metadata file. | `test_expiry_during_row_lock_wait_rejects_heartbeat_and_announce` và `test_background_cleanup_cascades` |
+
+**Điểm khác Hình 2-14.** Trong sách, tệp `.torrent` dẫn người dùng đến Tracker. Trong bản Lite, người dùng kết nối tới Tracker của nhóm trước khi nhập tệp. Workspace dùng danh mục `list_files` để đối chiếu metadata. Nhóm dùng Tracker TCP/JSON riêng thay cho máy chủ Web gợi ý trong bài 18. Khi demo, hãy dùng cùng địa chỉ Tracker trên các máy. Tệp `.torrent` xuất ra không cung cấp địa chỉ Tracker cho ứng dụng BitTorrent công cộng.
+
 ## Bộ demo Windows cho nhóm
 
 Tải [P2P-Workspace.zip và Bo-demo-Nhom6.zip](https://github.com/LeTHung/distributed-p2p-file-sharing/releases/tag/demo-2026-12-17) từ mục Assets của bản thử nghiệm. Giải nén cả hai. Mở `KICH_BAN_DEMO.html` trong bộ mẫu bằng trình duyệt để chọn một laptop, ba laptop cùng LAN hoặc ba laptop qua Radmin VPN. Chạy `P2P-Workspace.exe` để thao tác thủ công hoặc `Demo-mot-may.cmd` để chạy tự động trên máy có PostgreSQL 18.
@@ -64,7 +78,7 @@ Tạo database `p2p_tracker`, điền thông tin vào `.env`, rồi chạy `data
 - `file_id` là SHA-256 hex chữ thường của toàn bộ nội dung file.
 - `chunk_index` bắt đầu từ `0`; chunk cuối có thể ngắn hơn `chunk_size`.
 - Header của mọi thông điệp TCP là 4 byte unsigned big-endian, biểu diễn độ dài JSON UTF-8 đi sau.
-- Request Tracker: `register_peer`, `register_file`, `announce_chunks`, `get_peers`, `heartbeat`, `unregister_peer`, `list_files`.
+- Tracker hỗ trợ `register_peer`, `register_file`, `announce_chunks`, `get_peers`, `heartbeat`, `unregister_peer`, `list_files` và `network_status`.
 - Request giữa peer: `get_chunk`.
 - Chỉ Tracker được kết nối PostgreSQL. Peer không truy cập database trực tiếp.
 
@@ -87,9 +101,9 @@ python -m peer.downloader <file_id> --chunk-index 0 --output-dir downloads
 ```
 
 Kết quả nằm ở `downloads/<file_id>/0.part`, chỉ lưu sau khi đúng độ dài và SHA-256.
-Leecher nhận được cả metadata top-level của Tracker hiện tại lẫn trường `file`
-theo hợp đồng Drive. Nếu nguồn lỗi hoặc hash sai, thử peer tiếp theo trong danh
-sách đã nhận; chưa có tải song song/ghép toàn file hoặc hỏi lại Tracker khi hết nguồn.
+Leecher ưu tiên metadata trong `file` và vẫn đọc được phản hồi cũ chỉ có metadata
+ở cấp ngoài. Khi dùng `--chunk-index`, Leecher thử các nguồn đã nhận cho một chunk.
+Bỏ tùy chọn này để tải song song, tìm lại nguồn và ghép toàn bộ file.
 
 Thử riêng với Seeder bằng `--peer-host 127.0.0.1 --peer-port 7001`
 và bắt buộc `--expected-hash <chunk_hash>`; thiếu hash sẽ bị từ chối.
@@ -199,9 +213,28 @@ Log TFT credit thể hiện đóng góp và TFT grant thể hiện quyết đị
 
 ### Metadata
 
-Xuất .torrent tạo metainfo BitTorrent v1 dạng bencode cho một tệp, dùng SHA-1
-từng piece, không cấu hình tracker công cộng. CLI tương đương là
-python -m common.metadata FILE --chunk-size 131072 --output FILE.torrent.
-Đuôi .torrent.json vẫn dùng SHA-256 và giao thức Tracker TCP riêng của nhóm.
-Dashboard dùng file nguồn và Tracker nội bộ để truyền dữ liệu. Việc xuất
-metainfo không cung cấp kết nối tới swarm BitTorrent bên ngoài.
+CLI xuất `.torrent` mặc định theo Workspace (128 KiB mỗi piece). Khi dùng
+Seeder dòng lệnh với Workspace, đặt cùng cỡ chunk cho Seeder.
+
+```powershell
+python -m common.metadata FILE --output FILE.torrent
+python -m peer.uploader FILE --peer-id seed-a --port 7001 --chunk-size 131072
+```
+
+Nếu file đã đăng ký với cỡ chunk khác, thêm `--chunk-size` đúng bằng giá trị đã đăng ký
+khi xuất torrent. Seeder dòng lệnh và định dạng JSON (`.torrent.json`) vẫn mặc định
+1 MiB. Địa chỉ Tracker được cấu hình riêng. Torrent v1 chứa SHA-1 từng piece và
+`x-sha256` của toàn file, không chứa URL `announce`. Giới hạn 8 MiB áp dụng cho
+tệp metadata `.torrent` khi xuất và nhập. Nếu trường `x-sha256` có mặt nhưng
+rỗng hoặc sai định dạng, ứng dụng sẽ từ chối tệp. Chỉ khi thiếu hẳn trường này,
+ứng dụng mới tìm theo tên, kích thước và cỡ piece, với đúng một kết quả.
+
+Với file chỉ có một chunk, `chunk_hash` phải trùng `file_id` vì cả hai cùng băm
+toàn bộ nội dung bằng SHA-256. Tên tệp giới hạn ở 255 đơn vị UTF-16 để tương thích
+với Windows. Một số ký tự như emoji chiếm hai đơn vị. Tránh đường dẫn,
+tên thiết bị như `NUL.txt`, ký tự cấm và tên kết thúc bằng dấu chấm hoặc khoảng trắng.
+
+Khi đọc `get_peers`, dùng `file.chunks` để lấy đầy đủ hash. Tracker chỉ gửi thêm
+bản sao metadata ở cấp ngoài khi phản hồi vừa khung 1 MiB. Nếu metadata cùng một
+nguồn giữ đủ chunk đã vượt giới hạn, hãy tăng cỡ chunk trước khi đăng ký.
+Xem [giao thức](docs/PROTOCOL.md) và [cách chạy thử](docs/DEMO_GUIDE.md).

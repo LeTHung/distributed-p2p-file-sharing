@@ -13,7 +13,7 @@ import threading
 import psycopg
 
 from common.config import load_settings
-from common.framing import ProtocolError, recv_json, send_json
+from common.framing import ProtocolError, is_valid_tracker_id, recv_json, send_json
 from tracker.database import Directory
 from tracker.errors import RequestError
 from tracker.validation import validate_request
@@ -44,8 +44,7 @@ class TrackerHandler(socketserver.BaseRequestHandler):
             self.reply(error_response(None, "INVALID_REQUEST", "Incomplete request frame"))
             return
         request_id = request.get("request_id")
-        if (not isinstance(request_id, str) or not request_id.strip() or
-                len(request_id) > 256 or "\0" in request_id):
+        if not is_valid_tracker_id(request_id):
             request_id = None
         try:
             result = self.server.directory.execute(validate_request(request))
@@ -70,17 +69,22 @@ class TrackerHandler(socketserver.BaseRequestHandler):
                     "request_id=None cause=%s", self.client_address, cause)
 
     def reply(self, response):
+        candidates = [response]
+        if "file" in response and "peers" in response:
+            # The nested file is authoritative. Older clients also read the
+            # top-level copy, so omit that copy only if framing rejects it.
+            candidates.append({key: response[key] for key in ("request_id", "ok", "file_id", "file", "peers")})
         try:
             self.request.settimeout(self.server.timeout_seconds)
-            send_json(self.request, response)
-            return True
-        except ProtocolError:
-            try:
-                send_json(self.request, error_response(response.get("request_id"), "INTERNAL_ERROR",
-                                                       "Response exceeds the control message limit"))
-            except OSError as error:
-                LOG.warning("Tracker response send failed remote=%s request_id=%r error=%s",
-                            self.client_address[0], response.get("request_id"), type(error).__name__)
+            for candidate in candidates:
+                try:
+                    send_json(self.request, candidate)
+                    return True
+                except ProtocolError:
+                    # Encoding failed before any bytes were written.
+                    continue
+            send_json(self.request, error_response(response.get("request_id"), "INTERNAL_ERROR",
+                                                   "Response exceeds the control message limit"))
         except OSError as error:
             LOG.warning("Tracker response send failed remote=%s request_id=%r error=%s",
                         self.client_address[0], response.get("request_id"), type(error).__name__)

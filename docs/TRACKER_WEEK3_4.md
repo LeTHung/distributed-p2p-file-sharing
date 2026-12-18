@@ -1,6 +1,53 @@
 # Tracker week 3 and week 4 handover
 
-This note records the Student 1 Tracker implementation, evidence, and remaining integration work for the BitTorrent-Lite group project.
+## Current integration — 17 December 2026
+
+The latest local run on top of `develop` at `c6b8418` passed **132 tests, 0 failures, 0 skips in 141.794 seconds** with disposable PostgreSQL and real peer processes. The new regression covers register_peer retries with equivalent IPv6 addresses. Comparing PostgreSQL inet values preserves valid ownership across spelling changes and clears it on a genuine endpoint change.
+
+### Student 1 — Đối chiếu slide và giáo trình
+
+Số slide tính từ trang đầu của từng PDF trong Slide_Sach. Số trang sách theo bản in *Distributed Systems: Principles and Paradigms*, Tanenbaum và Van Steen, ấn bản 2. Đề Track A dùng Lecture 01, 02 và 04. Lecture 05 giúp giải thích cách Tracker xử lý lỗi và transaction.
+
+| Bài học | Cách áp dụng vào Tracker | Bằng chứng trong dự án |
+|---|---|---|
+| Lecture 01, slide 16 và sách mục 2.2.3, Hình 2-14, tr. 53–54 | Tra cứu tập trung, truyền dữ liệu trực tiếp. Tracker nhận metadata và công bố nguồn. Peer tải chunk từ IP và cổng của nguồn. | `tracker/database.py` với `_get_peers`, `tests/test_tracker_e2e.py` |
+| Lecture 01, slide 8 | Tracker và PostgreSQL là các điểm tập trung. Khi Tracker ngừng hoạt động, peer có thể tiếp tục dùng địa chỉ đã biết nhưng không tra được nguồn mới. | `test_tracker_restart_and_real_uploader_verified_by_controlled_probe` kiểm tra khởi động lại. Dự án chưa có Tracker dự phòng. |
+| Lecture 02, slide 12 và 19 | TCP truyền luồng byte. Bốn byte đầu chứa độ dài JSON UTF-8 theo big-endian. Hàm recv_exact đọc đủ dữ liệu dù một khung đến qua nhiều lần recv. | `common/framing.py`, `test_fragmented_frame_receives_one_response_then_connection_closes` và nhóm test T01 |
+| Lecture 02, slide 30–31 | Tên hiển thị là file_name. SHA-256 toàn file tạo file_id. Từ file_id và chỉ số chunk, Tracker tra peer_id cùng địa chỉ host và port hiện hành. | `_register_file`, `_register_peer`, `_get_peers` và `test_equivalent_ipv6_registration_keeps_chunks_until_address_changes` |
+| Lecture 04, slide 4–5 và sách mục 3.1.2, tr. 75–77 | Tracker dùng ThreadingMixIn với semaphore giới hạn 64 kết nối xử lý đồng thời theo mặc định. Mỗi thao tác directory mở kết nối database riêng. Mô hình dispatcher và nhóm worker cố định ở Hình 3-3 thuộc Uploader. | `tracker/server.py`, `test_real_tcp_concurrent_registration_heartbeat_and_queries`, `test_client_limit_does_not_block_accept_loop_and_slot_is_released` |
+| Lecture 04, slide 8 và sách mục 3.4, tr. 91 | Trạng thái có thời hạn là khả năng phục vụ của peer và các chunk liên quan. Sau TTL, truy vấn ẩn peer. Dọn dữ liệu bằng khóa ngoại vẫn giữ thông tin file. | `test_peer_heartbeat_sender_keeps_peer_alive_then_cleanup_preserves_metadata`, `test_background_cleanup_cascades` |
+| Lecture 05, slide 4, 6 và 14 | Một RPC ghi dữ liệu chạy trong một transaction PostgreSQL. Khóa hàng peer trước khi kiểm tra TTL. Lỗi giữa lô công bố chunk làm rollback cả lô. | `_lock_live_peer`, `test_expiry_during_row_lock_wait_rejects_heartbeat_and_announce`, `test_week2_sql_failure_rolls_back_an_entire_announce_batch` |
+| Lecture 05, slide 19 và 28 | Mất phản hồi chưa cho biết thao tác đã ghi xong hay chưa. Đăng ký và công bố lại cùng thông tin không tạo ownership trùng. request_id dùng để ghép phản hồi với yêu cầu. | `test_week2_announce_is_idempotent_additive_and_deduplicated_over_tcp` và `test_real_uploader_recovers_after_expired_peer_and_unregisters` |
+
+**Ví dụ dùng khi bảo vệ**
+
+1. **Tại sao phải tách tên file khỏi địa chỉ?** Hai file cùng tên nhưng khác nội dung có hai file_id. Nếu cùng nội dung được đăng ký lại dưới tên khác với cùng cách chia chunk, Tracker giữ tên đã đăng ký đầu tiên. Một file có thể có nhiều nguồn. Chỉ đổi cách viết IPv6 vẫn giữ các chunk. Đổi IP hoặc cổng thật sẽ xóa quan hệ cũ để tránh chỉ nhầm nguồn.
+2. **Nếu peer mất mạng lúc nào thì bị loại?** Giả sử lần gia hạn cuối ở giây 0. Với cấu hình mặc định, từ giây 20 peer không còn xuất hiện trong kết quả. Tác vụ dọn chạy theo chu kỳ 5 giây nên xóa vật lý có thể muộn hơn. TTL cho biết Tracker đã mất liên lạc đủ lâu. Peer có thể vẫn chạy nhưng bị mất kết nối mạng.
+3. **Nếu heartbeat và dọn TTL chạy cùng lúc?** Tracker dùng thời gian PostgreSQL. Nếu heartbeat phải đợi khóa, nó kiểm tra hạn sau khi lấy được khóa. Nếu tác vụ xóa phải đợi một heartbeat đã cập nhật hàng, PostgreSQL kiểm tra lại điều kiện xóa trên bản ghi đã cập nhật.
+4. **Vì sao file vẫn còn sau khi tất cả peer rời?** Xóa peers kéo theo peer_chunks. files và chunks vẫn còn. get_peers trả metadata cùng peers rỗng. list_files ẩn file cho đến khi có nguồn hợp lệ.
+5. **Khác gì với BitTorrent trong sách?** Người dùng cấu hình Tracker TCP của nhóm riêng. Tệp .torrent v1 chứa SHA-1 của từng piece và x-sha256 của toàn file, không nhúng URL announce. RPC nội bộ dùng SHA-256 cho từng chunk và cả file. Bài 18 ở tr. 68 được kiểm tra bằng một nguồn ban đầu, ba bên nhận và một bên đến sau khi nguồn ban đầu rời đi.
+
+**Giới hạn cần nói rõ.** Bản này dùng một cơ sở dữ liệu, khóa hàng và transaction cục bộ. Không có giao thức commit hai pha giữa nhiều máy, không cam kết mỗi RPC chỉ thực thi đúng một lần và không có DHT. Các test chạy trên loopback. Giới hạn khung 1 MiB vẫn áp dụng khi số nguồn rất lớn.
+
+### Earlier integration checks
+
+The textbook review on top of `develop` at `c6b8418` passed **131 tests, 0 failures, 0 skips in 109.243 seconds** with disposable PostgreSQL and the checked-in Uploader. The three new tests also passed separately in 3.972 seconds. Earlier local runs passed 116, 120 (105.527 seconds) and 128 tests (105.128 seconds).
+
+- A single-chunk registration with conflicting SHA-256 values used to prevent a correct registration under the same ID. The Tracker now rejects it before persistence. Existing database rows are unchanged. A separate test checks the Windows name limit for both ASCII and supplementary Unicode characters.
+- The [exercise 18 test](DEMO_GUIDE.md#chapter-2-exercise-18) starts with one source and three concurrent clients. After that source leaves, a fourth client finds the three new owners and retrieves an identical file. This runs real peer code in one process on loopback. See the [course mapping](../README.md) for the distinction between configured Tracker access and Figure 2-14.
+- A separate manual T03 check injected wrong same-length payloads at the source. The receiver discarded a stale part, published no bad chunk and successfully retried after the source was restored. This check is outside the 131 tests. The existing T03 method in `tests/test_downloader.py` is nested inside another method and needs to move to class scope for discovery by Student 3.
+
+- A PostgreSQL regression test holds two peer rows until both requests are blocked and their TTL expires. Both heartbeat and announcement now return `PEER_NOT_FOUND`. Neither refreshes the peer or adds ownership. The shared heartbeat client rejects a successful response for the wrong peer.
+- Invalid UTF-8 identifiers, non-unicast endpoints and unsafe Windows file names are rejected. Legacy rows with unusable base names expose the file ID without changing the database. Torrent import rejects an empty digest, and import and export enforce the same 8 MiB metainfo limit.
+- Real process tests verified recovery after expiry, re-announcement and normal unregister. After a Tracker restart the Downloader CLI retrieved nine chunks from two Uploaders using two workers. The reassembled 8458-byte file matched the source byte for byte.
+- CLI `.torrent` export now matches Workspace at 131072 bytes per piece. A 524301-byte sample resolved against the live catalog with both default and explicit sizes. Three concurrent clients downloaded matching copies from one initial source. All four owners appeared for the requested first and last chunks. The Tracker endpoint is configured separately.
+- A 5500-chunk file (5632000 bytes) registered and returned complete metadata over TCP, including when only chunk 0 was requested. The real Downloader query function also received every index for a complete owner. The Tracker omits duplicate top-level metadata only when the standard reply would exceed the frame limit.
+- A 10000-chunk sample with one-byte chunks fit the registration request but could not fit a compact lookup with one complete source. Registration now returns `INVALID_REQUEST` before writing data. The 1 MiB limit still applies to large ownership lists. See [PROTOCOL.md](PROTOCOL.md) for the exact behavior.
+- The integrated suite covers the bounded Uploader pool, rate control, parallel full-file download, source failure during transfer and redistribution by the previous Leecher. These runs used loopback. A three-machine LAN or VPN demonstration remains separate.
+
+Use [DEMO_GUIDE.md](DEMO_GUIDE.md) for current commands. All sections below describe the November snapshots. Their counts, integration gaps and protocol notes are historical.
+
+## November 2026 archive
 
 ## Week 3 implementation
 
@@ -127,7 +174,7 @@ Student 2's checked-in `SeederRegistration` already performs that sequence after
 - `get_peers` and `list_files` apply active-status and TTL predicates themselves, so stale entries are hidden even before background cleanup runs.
 - The TCP server uses bounded request threads (`TRACKER_MAX_CLIENTS`), per-connection socket deadlines and one framed RPC per connection. Malformed clients and failed DB calls receive a protocol error where possible and do not stop the listener.
 
-## Current commands and verification map
+## November commands and verification map
 
 From the repository root, configure `.env` from `.env.example`, create the application database/role, then run:
 
@@ -203,4 +250,4 @@ Final regression results after T01:
 | Both real-process E2Es | 2 passed, 0 failed | 25.714 s |
 | Full suite | **80 passed, 0 failed, 0 skipped** | **64.000 s** |
 
-The previous 76/76 result remains a historical pre-T01 milestone. The README, protocol, demo guide, and this handover now identify 80/80 as the latest run. The E2E scope remains one verified Downloader chunk; it does not prove parallel download, full-file assembly, or full-file failover.
+The November T01 run reached 80/80 after the 76/76 pre-T01 milestone. Its Downloader assertion covered one verified chunk. See the December integration record above for later full-file and failover coverage.

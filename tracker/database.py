@@ -10,6 +10,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from common.config import Settings
+from common.metadata import is_safe_file_name
 from tracker.errors import RequestError
 
 
@@ -41,7 +42,7 @@ class Directory:
         # Older registrations could contain a local path. Return only a display
         # name on every directory endpoint, without modifying persisted metadata.
         name = PureWindowsPath(row["file_name"]).name
-        return {**row, "file_name": name if name not in ("", ".", "..") else row["file_id"]}
+        return {**row, "file_name": name if is_safe_file_name(name) else row["file_id"]}
 
     @classmethod
     def _file(cls, conn, file_id: str) -> dict[str, Any]:
@@ -68,10 +69,13 @@ class Directory:
         conn.execute("""INSERT INTO peers (peer_id,host,port,last_seen) VALUES (%s,%s,%s,clock_timestamp())
                      ON CONFLICT (peer_id) DO UPDATE SET peer_id=EXCLUDED.peer_id""",
                      (r["peer_id"], r["host"], r["port"]))
-        previous = conn.execute("""SELECT host(host) AS host, port,
+        # PostgreSQL and Python can format the same IPv6 address differently.
+        # Compare INET values so a registration retry preserves valid ownership.
+        previous = conn.execute("""SELECT host = %s::inet AS same_host, port,
                                (status='active' AND last_seen > clock_timestamp() - %s * INTERVAL '1 second') AS live
-                               FROM peers WHERE peer_id=%s FOR UPDATE""", (self.ttl, r["peer_id"])).fetchone()
-        if previous and (not previous["live"] or previous["host"] != r["host"] or previous["port"] != r["port"]):
+                               FROM peers WHERE peer_id=%s FOR UPDATE""",
+                                (r["host"], self.ttl, r["peer_id"])).fetchone()
+        if previous and (not previous["live"] or not previous["same_host"] or previous["port"] != r["port"]):
             conn.execute("DELETE FROM peer_chunks WHERE peer_id=%s", (r["peer_id"],))
         conn.execute("""UPDATE peers SET host=%s, port=%s, last_seen=clock_timestamp(), status='active'
                      WHERE peer_id=%s""", (r["host"], r["port"], r["peer_id"]))
@@ -96,12 +100,20 @@ class Directory:
             raise RequestError("INVALID_REQUEST", "File ID already has different chunk hashes")
         return {"file_id": r["file_id"]}
 
-    def _announce_chunks(self, conn, r):
-        peer = conn.execute("""SELECT peer_id FROM peers WHERE peer_id=%s AND status='active'
-                             AND last_seen > clock_timestamp() - %s * INTERVAL '1 second' FOR UPDATE""",
-                             (r["peer_id"], self.ttl)).fetchone()
+    def _lock_live_peer(self, conn, peer_id):
+        # A WHERE predicate on the locking query can run before the lock wait.
+        # Check TTL on the locked row, even when the blocker made no update.
+        peer = conn.execute("""WITH locked AS (
+                                 SELECT status, last_seen FROM peers WHERE peer_id=%s FOR UPDATE
+                               )
+                               SELECT 1 FROM locked WHERE status='active'
+                               AND last_seen > clock_timestamp() - %s * INTERVAL '1 second'""",
+                            (peer_id, self.ttl)).fetchone()
         if peer is None:
-            raise RequestError("PEER_NOT_FOUND", "Peer must register before announcing chunks")
+            raise RequestError("PEER_NOT_FOUND", "Peer expired or is not registered; register and announce again")
+
+    def _announce_chunks(self, conn, r):
+        self._lock_live_peer(conn, r["peer_id"])
         # Validate the entire batch before inserting any ownership. The enclosing
         # connection context also rolls back all inserts if a later SQL error occurs.
         self._indexes(r, self._file(conn, r["file_id"]))
@@ -132,12 +144,9 @@ class Directory:
         return {**metadata, "file": metadata, "peers": rows}
 
     def _heartbeat(self, conn, r):
-        row = conn.execute("""UPDATE peers SET last_seen=clock_timestamp() WHERE peer_id=%s
-                           AND status='active' AND last_seen > clock_timestamp() - %s * INTERVAL '1 second'
-                           RETURNING peer_id""", (r["peer_id"], self.ttl)).fetchone()
-        if row is None:
-            raise RequestError("PEER_NOT_FOUND", "Peer expired or is not registered; register and announce again")
-        return row
+        self._lock_live_peer(conn, r["peer_id"])
+        return conn.execute("""UPDATE peers SET last_seen=clock_timestamp() WHERE peer_id=%s
+                               RETURNING peer_id""", (r["peer_id"],)).fetchone()
 
     def _unregister_peer(self, conn, r):
         row = conn.execute("DELETE FROM peers WHERE peer_id=%s RETURNING peer_id", (r["peer_id"],)).fetchone()
