@@ -12,5 +12,5 @@ shared/
 *.torrent.json
 .agents
 build/
-dist/
 P2P-Studio.spec
+!dist/P2P-Workspace/_internal/**/*.pyd

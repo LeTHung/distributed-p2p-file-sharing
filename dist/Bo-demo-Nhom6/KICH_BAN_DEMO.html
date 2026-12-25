@@ -1,0 +1,79 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nhóm 6 · Kịch bản bảo vệ BitTorrent-Lite</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f8;color:#182d43;font:16px/1.55 "Segoe UI",sans-serif}main{max-width:1020px;margin:auto;padding:25px}header{background:#112e47;color:white;border-radius:18px;padding:26px 32px}h1,h2,h3,p{margin:0 0 12px}h1{font-size:clamp(25px,4vw,36px)}h2{font-size:22px}h3{font-size:17px;color:#075e61}small{color:#abe9db;font-weight:700;letter-spacing:1px}section{background:white;margin-top:16px;padding:22px;border-radius:14px;border:1px solid #dce5ef}button,select{font:inherit;border:none;border-radius:8px;padding:8px 12px;background:#e3edf6;color:#17334f;cursor:pointer}button.active{background:#087267;color:white}nav{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}table{width:100%;border-collapse:collapse}th,td{padding:10px;text-align:left;vertical-align:top;border-bottom:1px solid #dfe7ed}th{background:#eff5fa}tr:last-child td{border:0}b,a{color:#075d68}aside{padding:13px;background:#e4f6ef;border-left:4px solid #158976;margin:12px 0}li{margin:7px 0}label{display:block;padding:7px 0;cursor:pointer}input{accent-color:#087267;width:17px;height:17px;vertical-align:middle}label:has(:checked){color:#126953;background:#eefbf5}code{background:#edf1f6;border-radius:4px;padding:1px 4px}blockquote{margin:10px 0;color:#425a73;font-style:italic}article{margin:16px 0;border-bottom:1px solid #dee8ef;padding-bottom:12px}article:last-child{border:0}summary{cursor:pointer;font-weight:bold}footer{padding:15px 0} @media(max-width:650px){main{padding:8px}section,header{padding:13px}table{font-size:13px}td,th{padding:5px;overflow-wrap:anywhere}}@media print{nav,button{display:none}main,section,header{padding:0;border:none}body,header,small{background:white;color:#111;font-size:11pt}.mode[hidden]{display:block!important}article,tr,.mode{break-inside:avoid}h2,h3{break-after:avoid}section{margin:12px 0}}
+</style>
+<main><header><small>INT1405　 /　 NHÓM 6　 /　 10–12 PHÚT</small><h1>BitTorrent-Lite · Kịch bản bảo vệ</h1>
+<p>Chứng minh tải trực tiếp, tải song song từ hai nguồn, đổi nguồn khi mất kết nối và chia sẻ lại chunk.</p><button onclick="window.print()">In cả ba phương án / Lưu PDF</button></header>
+<section><h2>01　Chuẩn bị trước giờ bảo vệ</h2>
+<p>Giải nén <code>P2P-Workspace.zip</code> vào thư mục có quyền ghi. Giữ <code>_internal</code> cạnh EXE. Dùng cùng bản ứng dụng trên cả nhóm. Máy chạy Tracker cần PostgreSQL 18 với công cụ dòng lệnh tại <code>C:\Program Files\PostgreSQL\18\bin</code>. Chọn PostgreSQL tạm để tự tạo dữ liệu phiên. Không cần nhập mật khẩu database, cài Python hay Docker trên máy Peer.</p>
+<p>Giải nén bộ mẫu. Khi diễn tập ba máy, mỗi người lấy đúng thư mục của mình. Bảo Hưng chỉ nhận Z và metadata của X trước khi bắt đầu. Hai nguồn dùng hai bản W giống hệt nhau.</p>
+<table><tr><th>Thành viên</th><th>Cửa sổ và cổng TCP</th><th>Thư mục mẫu</th></tr>
+<tr><td>Lương Thị Như Huỳnh</td><td>Tracker 9000 và Peer <b>Huỳnh phụ</b> 7002 trong cửa sổ khác</td><td>Huynh / W.txt</td></tr>
+<tr><td>Lê Tiến Hưng</td><td>Peer <b>Tiến Hưng</b> 7001</td><td>Tien-Hung / X, Y, W</td></tr>
+<tr><td>Võ Nguyễn Bảo Hưng</td><td>Peer <b>Bảo Hưng</b> 7003</td><td>Bao-Hung / Z, X.txt.torrent</td></tr></table>
+<aside>X, Y, Z mỗi tệp 4 MiB gồm 32 chunk. W có 16 MiB gồm 128 chunk. Mỗi chunk 128 KiB. Chỉ chọn tệp trong thư mục của mình khi chia sẻ. Không chọn cả thư mục kết quả.</aside></section>
+<section><h2>02　Chọn môi trường</h2>
+<nav><button onclick="mode(0)" class="active">Một laptop</button><button onclick="mode(1)">Ba máy · Cùng LAN</button><button onclick="mode(2)">Ba máy · Radmin VPN</button></nav>
+<div class="mode"><h3>A　Một laptop · Hai cách chạy</h3>
+<p><b>Tự động, khoảng 1–3 phút.</b> Đóng phiên dùng cổng 9000, 7001–7004. Nhấp đúp <code>Demo-mot-may.cmd</code> một lần. Chương trình tạo file 2 MiB, khởi động Tracker, A và B, cho C tải, ngắt A khoảng 40%, dừng B sau khi C hoàn tất rồi cho D tải từ C. Huỳnh chỉ heartbeat, Tiến Hưng chỉ hai nguồn, Bảo Hưng chỉ failover và hash. Vào Tệp chia sẻ → Mở kết quả, xem <code>demo.json</code> có verified và failover cùng bằng true, Peer D chỉ nhận từ C. Bấm Dừng tất cả trước khi chuyển sang thủ công. Demo tự động dùng heartbeat 1 giây và TTL 5 giây.</p>
+<p><b>Thủ công.</b> Mở <code>P2P-Workspace.exe</code> bốn lần, mỗi cửa sổ ứng với một dòng vai trò ở trên (Huỳnh dùng hai). Tất cả ô IP máy này và IP Tracker đều điền <code>127.0.0.1</code>. Dùng các cổng đã phân công. Thực hiện mục 03. Khi thử ngắt bất ngờ, chỉ kết thúc đúng cửa sổ Tiến Hưng trong Task Manager nếu nhận diện chắc chắn. Nếu khó phân biệt, dùng nút Dừng và trình bày đây là ngắt chủ động, bỏ phép đo TTL.</p></div>
+<div class="mode"><h3>B　Ba laptop cùng mạng Wi-Fi hoặc Ethernet</h3>
+<ol><li>Chọn mạng riêng cho phép các máy liên lạc. Tắt VPN không dùng trong buổi thử. Xem IPv4 trong Settings → Network &amp; Internet → Properties.</li>
+<li>Ví dụ Huỳnh có IP 192.168.1.10, Tiến Hưng .11 và Bảo Hưng .12. Mỗi máy chọn IPv4 thật của mình. Hai cửa sổ Huỳnh cùng dùng IPv4 của Huỳnh.</li>
+<li>Cả ba Peer nhập IP Tracker của Huỳnh, ví dụ 192.168.1.10, cổng 9000. Không dùng 127.0.0.1 cho phiên liên máy. Đến mục 03. Khi thử lỗi, Tiến Hưng ngắt đúng Wi-Fi hoặc cáp mạng của mình.</li></ol></div>
+<div class="mode"><h3>C　Ba laptop khác mạng qua Radmin VPN</h3>
+<ol><li>Tất cả có Internet, cài và bật <a href="https://www.radmin-vpn.com/">Radmin VPN</a> trên Windows. Không cần cài phần điều khiển màn hình Radmin Server.</li>
+<li>Huỳnh bấm <b>Create network</b>, tạo mạng riêng với tên duy nhất và mật khẩu mạnh, gửi riêng cho hai bạn. Không chiếu mật khẩu khi bảo vệ.</li>
+<li>Tiến Hưng và Bảo Hưng bấm <b>Join network</b>, điền tên và mật khẩu của Huỳnh. Kiểm tra ba máy xuất hiện, nhấp phải từng máy khác → Ping. Ping có thể bị chặn, vẫn cần xác minh bằng kết nối và tải thật.</li>
+<li>Mở lại Workspace sau khi VPN kết nối. <b>IP máy này</b> trên mỗi cửa sổ là IPv4 Radmin của chính laptop đó. Nếu danh sách thiếu, gõ trực tiếp. <b>IP Tracker</b> trên cả ba Peer là IPv4 Radmin của Huỳnh. Cổng giữ nguyên. Không trộn IP Wi-Fi và IP VPN.</li>
+<li>Thực hiện mục 03. Tiến Hưng tạm ngắt riêng Radmin VPN khi thử lỗi. Giữ Internet và hai máy còn lại hoạt động. Nếu VPN chậm, thử tệp nhỏ trước. Khi xong, dừng Workspace trước khi rời mạng VPN.</li></ol>
+<p><a href="https://www.radmin-vpn.com/help/">Hướng dẫn chính thức về tạo mạng, tham gia và Ping</a></p></div>
+<p>Cho phép TCP đến ứng dụng trên đúng giao diện mạng và chỉ từ máy nhóm khi cần. Huỳnh nhận 9000 và 7002, Tiến Hưng 7001, Bảo Hưng 7003. Để PostgreSQL ở máy Tracker. Không tắt toàn bộ tường lửa.</p></section>
+<section><h2>03　Kịch bản thủ công · Dùng chung cho cả ba môi trường</h2>
+<p id="counter"></p><button onclick="clearAll()">Đặt lại các dấu tích</button>
+<article><h3>00–02 phút　Huỳnh mở mạng, cả nhóm đăng ký</h3>
+<label><input type="checkbox"> Huỳnh chọn Tracker, IP máy này, 9000, PostgreSQL tạm → Bật Tracker. Đợi Trực tuyến rồi đọc IP cho nhóm. Giữ cửa sổ này mở.</label>
+<label><input type="checkbox"> Ba Peer mở EXE, chọn Peer. Nhập hai IP theo mục 02, cổng Tracker 9000, tên và cổng peer theo mục 01. Đặt Gửi 256 KiB/s và Worker 4, bấm Kết nối. Huỳnh mở cửa sổ thứ hai cho Peer phụ.</label>
+<label><input type="checkbox"> Huỳnh mở Mạng &amp; heartbeat. Thấy ba Peer, mỗi ID có hậu tố ngẫu nhiên. Quan sát tuổi heartbeat giảm sau mỗi lần cập nhật. Chụp màn hình.</label>
+<blockquote>Huỳnh — “Tracker lưu metadata và vị trí chunk trong PostgreSQL. Các đường nối ở đây cho thấy peer đăng ký với Tracker. Dữ liệu file đi trực tiếp giữa các peer.”</blockquote></article>
+<article><h3>02–04 phút　Tiến Hưng chia sẻ và giải thích metadata</h3>
+<label><input type="checkbox"> Tiến Hưng vào Trao đổi tệp → Chia sẻ nhiều tệp. Giữ Ctrl chọn X.txt và Y.txt, chưa chọn W. Bảo Hưng chia sẻ riêng Z.txt. Huỳnh phụ chưa chia sẻ gì.</label>
+<label><input type="checkbox"> Tiến Hưng bấm Xuất .torrent, chọn lại X.txt, lưu X.txt.torrent. Gửi riêng file metadata cho Bảo Hưng hoặc dùng bản giống hệt có sẵn trong thư mục Bao-Hung. Chờ danh sách cập nhật, bấm Làm mới nếu cần.</label>
+<blockquote>Tiến Hưng — “Mỗi file được đọc theo khối 128 KiB. Em đăng ký hash với Tracker và phục vụ yêu cầu qua dispatcher cùng bốn worker. Khi có yêu cầu, worker đọc vùng tương ứng trên ổ đĩa.”</blockquote>
+<p>Xuất torrent không tự đăng ký file. Bản này hỗ trợ metainfo v1 một file có nguồn trong mạng nhóm, dùng SHA-1 từng piece và SHA-256 nội bộ. Không phụ thuộc mạng BitTorrent công cộng.</p></article>
+<article><h3>04–06 phút　Bảo Hưng tải nhiều file, Tiến Hưng giải thích Tit-for-Tat</h3>
+<label><input type="checkbox"> Bảo Hưng bấm Nhập .torrent → chọn X.txt.torrent. Khi X bắt đầu, chọn Y ở danh sách rồi bấm Tải và seed. Tiến Hưng đồng thời chọn Z → Tải và seed.</label>
+<label><input type="checkbox"> Khi Tiến Hưng đã nhận vài chunk Z, Huỳnh phụ bấm Tải và seed với X. Tiến Hưng vào Tit-for-Tat &amp; failover, chụp điểm đóng góp cùng các dòng TFT grant khi có tranh chấp. Xem ID người yêu cầu, ranked và optimistic.</label>
+<label><input type="checkbox"> Chờ X, Y, Z hoàn thành 32/32 và hiện Đã ghép · chia sẻ. Mở thư mục tải → thư mục ID → completed. Nếu chỉ có một người yêu cầu, không kết luận về ưu tiên giữa hai người.</label>
+<blockquote>Bảo Hưng — “Em tải bằng nhiều luồng. Chunk đã kiểm tra được công bố để người khác lấy ngay. Khi đủ chunk em ghép đúng thứ tự và kiểm tra SHA-256 toàn file.”</blockquote>
+<blockquote>Tiến Hưng — “Điểm tính theo byte hợp lệ đã nhận ở hai cửa sổ 30 giây. Khi có cạnh tranh, ba lượt ưu tiên đóng góp, lượt thứ tư phục vụ yêu cầu đợi lâu nhất. Giới hạn gửi dùng chung cho mọi file của peer.”</blockquote></article>
+<article><h3>06–09 phút　Cả nhóm chứng minh tải hai nguồn, failover và TTL</h3>
+<label><input type="checkbox"> Tiến Hưng và Huỳnh phụ chia sẻ W.txt từ hai thư mục đã chuẩn bị. Chờ cả hai nguồn hiện 128/128. Bảo Hưng chưa chia sẻ W. Chỉ sau đó Bảo Hưng chọn W → Tải và seed.</label>
+<label><input type="checkbox"> Bảo Hưng mở Nhật ký, chỉ hai dòng “Chunk … OK ← Seeder …” với hai ID khác nhau của lượt tải W. Chụp lại. Khi tiến độ khoảng 40–50/128, báo Tiến Hưng ngắt nguồn theo mục 02. Giữ Peer phụ và Tracker chạy.</label>
+<label><input type="checkbox"> Bảo Hưng mở Tit-for-Tat &amp; failover. Tìm FAILOVER, số chunk lỗi và chính chunk đó được nhận từ Huỳnh phụ. Không bấm tải lại. Đợi W đạt 128/128, Đã ghép · chia sẻ. Nếu không thấy lỗi trong lúc nhận, chỉ ghi nhận tải tiếp từ nguồn còn lại, chưa xác nhận failover giữa chunk.</label>
+<label><input type="checkbox"> Huỳnh giữ màn hình Mạng &amp; heartbeat. Khi mất mạng đột ngột, tuổi heartbeat tăng và peer hết hạn biến mất. Mặc định heartbeat 5 giây, TTL 20 giây, màn hình làm mới mỗi 2 giây. Tính TTL từ cập nhật cuối. Nếu bấm Dừng, peer có thể hủy đăng ký ngay.</label>
+<blockquote>Huỳnh — “Peer tải có thể chuyển nguồn ngay khi giao dịch lỗi. Tracker nhận biết peer hết hạn qua TTL. Hai sự kiện này có thể xảy ra khác thời điểm.”</blockquote>
+<p>Nếu nguồn còn lại thiếu chunk thì không thể hoàn thành. Mỗi chunk có số lần thử hữu hạn. Khi diễn tập lại hãy mở phiên nhận mới để tránh trùng tệp.</p></article>
+<article><h3>09–11 phút　Tiến Hưng tải ngược, Huỳnh kết thúc</h3>
+<label><input type="checkbox"> Giữ Peer Bảo Hưng. Huỳnh dừng riêng Peer 7002. Tiến Hưng dừng phiên cũ trước khi nối mạng lại để tránh đăng ký lại W. Kết nối phiên mới, kiểm tra IP và chọn W trong danh sách. Không bấm Chia sẻ file gốc.</label>
+<label><input type="checkbox"> Tiến Hưng bấm Tải và seed. Xem Nhật ký chỉ có Bảo Hưng gửi W, đợi 128/128. Mở bản vừa nhận trong completed. Đối chiếu với SHA256.txt. Nếu cần kiểm tra ngoài app, dùng PowerShell <code>Get-FileHash -LiteralPath 'D:\duong-dan\W.txt'</code> với đường dẫn thực tế.</label>
+<label><input type="checkbox"> Chụp kết quả trước khi đóng. Dừng các Peer rồi mới dừng Tracker. PostgreSQL tạm được dọn khi dừng Tracker. File đã tải vẫn nằm trong downloads.</label>
+<blockquote>Tiến Hưng — “Bảo Hưng vừa tải xong và nay là nguồn duy nhất. Mỗi peer vừa làm client vừa làm server. Nếu Tracker ngừng, việc tìm nguồn mới bị ảnh hưởng. Nhóm chưa triển khai Tracker dự phòng.”</blockquote></article>
+</section>
+<section><h2>04　Khi demo gặp lỗi</h2><table>
+<tr><th>Hiện tượng</th><th>Kiểm tra ngay</th></tr>
+<tr><td>Kiểm tra IPv4</td><td>Ô IP Tracker phải có địa chỉ số của Huỳnh. Chữ gợi ý màu xám chưa phải giá trị. Kiểm tra IP máy này có thuộc card mạng đang dùng.</td></tr>
+<tr><td>Tracker không lên</td><td>Kiểm tra PostgreSQL 18, quyền ghi và cổng 9000. Tắt demo tự động nếu đang chiếm cổng. Không dùng chung database thật để thử lỗi.</td></tr>
+<tr><td>Thấy file nhưng tải lỗi</td><td>Kiểm tra IP máy gửi đã quảng bá, kết nối trực tiếp đến cổng Peer, firewall, chế độ cô lập Wi-Fi và mạng VPN. Kết nối được Tracker chỉ chứng minh đường điều khiển.</td></tr>
+<tr><td>Chỉ thấy một nguồn</td><td>Hai nguồn phải chia sẻ cùng nội dung trước khi người nhận bấm tải. Kiểm tra W có ID bắt đầu efd451a4 trên cả hai. Phiên nhận không tự thêm mọi nguồn mới khi tải đang thuận lợi.</td></tr>
+<tr><td>Không thấy TFT grant</td><td>Giữ giới hạn gửi dương, tạo hai người tải đồng thời từ cùng nguồn và xem tab của máy gửi. Nếu file đã xong, chạy lại với phiên mới.</td></tr>
+<tr><td>Lỗi mạng phòng thi</td><td>Đóng phiên cũ, chọn lại IP cho mọi cửa sổ hoặc chuyển sang demo một máy. Nêu rõ môi trường vừa dùng.</td></tr></table>
+<p>Lưu ảnh danh sách IP, hai nguồn, TFT, lỗi và chunk nhận lại, kết quả hash, nguồn tải ngược. Ghi ngày, máy, môi trường và mục chưa đạt. Các dấu tích chỉ phục vụ buổi tập hiện tại.</p></section>
+<footer>Nhóm 6 · Chỉ dùng file mẫu trên mạng tin cậy. Không đưa mật khẩu VPN hoặc database vào ảnh.</footer></main>
+<script>
+const panels=document.querySelectorAll('.mode'),tabs=document.querySelectorAll('nav button'),checks=[...document.querySelectorAll('input')];
+function mode(i){panels.forEach((p,n)=>p.hidden=n!==i);tabs.forEach((t,n)=>t.classList.toggle('active',n===i))}
+function update(){document.getElementById('counter').textContent='Đã kiểm tra '+checks.filter(c=>c.checked).length+' / '+checks.length+' bước'}
+function clearAll(){checks.forEach(c=>c.checked=false);update()}
+checks.forEach(c=>c.onchange=update);mode(0);update()
+</script></html>
