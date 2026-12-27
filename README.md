@@ -31,7 +31,7 @@ Hệ thống chia sẻ tệp tin ngang hàng lai (**Hybrid P2P**) tách biệt h
 - **Uploader đa luồng & Tit-for-Tat:** Mô hình Dispatcher/Worker Pool với hàng đợi giới hạn (`--workers`, `--max-pending`), bộ điều tốc tổng băng thông (`--upload-rate`) và lập lịch ưu tiên theo đóng góp trong cửa sổ trượt 30 giây (3 lượt `ranked` / 1 lượt `optimistic`).
 - **Downloader song song & chịu lỗi:** Xoay vòng nguồn theo `chunk_index`, xác minh **SHA-256 hai lớp** (mức chunk và mức toàn tệp), tự động **failover** khi Seeder lỗi/ngắt kết nối, hỗ trợ **resume** từ các `.part` hợp lệ và chế độ **vừa tải vừa chia sẻ lại** trên cùng một cổng.
 - **Metadata `.torrent` v1:** Hỗ trợ xuất/nhập tệp `.torrent` đơn tệp chuẩn bencode (mặc định 128 KiB/piece trên Workspace) kèm trường mở rộng `x-sha256` và xác minh thêm SHA-1 từng piece.
-- **Ứng dụng desktop P2P Workspace (PySide6):** Giao diện tiếng Việt tách vai trò **Tracker** và **Peer** cho mạng LAN, hỗ trợ tự khởi tạo PostgreSQL 18 tạm trong phiên và đi kèm chế độ **Demo một máy** (`Demo-mot-may.cmd`).
+- **Ứng dụng desktop P2P Workspace (PySide6):** Giao diện tiếng Việt tách vai trò **Tracker** và **Peer** cho mạng LAN, hỗ trợ tự khởi tạo PostgreSQL 18 tạm trong phiên.
 
 ## Yêu cầu & cài đặt
 
@@ -68,9 +68,8 @@ Tạo cơ sở dữ liệu `p2p_tracker`, cập nhật `.env` rồi khởi tạo
 
 ### 1. Giao diện desktop (P2P Workspace)
 
-- **Chạy từ mã nguồn:** Mở `P2P-Studio.cmd` để chọn vai trò **Tracker** hoặc **Peer** trên mạng LAN, hoặc mở `Demo-mot-may.cmd` để chạy tự động kịch bản 4 nút (A, B, C, D) trên một máy.
+- **Chạy từ mã nguồn:** Mở `P2P-Studio.cmd` (hoặc chạy `python studio.py`) để chọn vai trò **Tracker** hoặc **Peer** trên mạng LAN.
 - **Đóng gói ứng dụng Windows:** Cài `pyinstaller` trong `.venv` và chạy `./build-studio.ps1`. Gói thực thi nằm tại `dist/P2P-Workspace/P2P-Workspace.exe` (giữ thư mục `_internal` cùng cấp).
-- **Hướng dẫn chạy đa máy (LAN / Radmin VPN):** Xem [LAN_DEMO.md](LAN_DEMO.md) và [KICH_BAN_DEMO.html](KICH_BAN_DEMO.html).
 
 ### 2. Dòng lệnh (CLI)
 
@@ -122,9 +121,9 @@ common/        # Cấu hình (.env), framing TCP/JSON, luồng heartbeat và met
 tracker/       # Máy chủ Tracker đa luồng, validation và lớp truy cập PostgreSQL
 peer/          # Uploader, UploadPolicy (Tit-for-Tat), Downloader, Node hai chiều và benchmark
 database/      # Lược đồ PostgreSQL (schema.sql)
-gui/           # Giao diện P2P Workspace (PySide6) cho LAN và chế độ demo một máy
+gui/           # Giao diện P2P Workspace (PySide6) cho Tracker và Peer trên LAN
 tests/         # Bộ kiểm thử tự động (unit, TCP, PostgreSQL, stress, E2E failover)
-docs/          # Đặc tả giao thức (PROTOCOL.md), hướng dẫn kiểm chứng (DEMO_GUIDE.md) và báo cáo
+docs/          # Đặc tả giao thức TCP/JSON (PROTOCOL.md) và báo cáo đồ án
 samples/       # Tệp mẫu nhỏ dùng cho thử nghiệm
 ```
 
@@ -135,7 +134,7 @@ Tham chiếu theo *Distributed Systems: Principles and Paradigms* (Tanenbaum & V
 | Nội dung giáo trình | Triển khai trong hệ thống | Kiểm chứng |
 |---|---|---|
 | Mục 2.2.3, Hình 2-14 (tr. 53–54) | Peer tra cứu nguồn từ Tracker theo `file_id`/`chunk_index` và tải chunk trực tiếp từ peer sở hữu. | `tests/test_tracker_postgres.py`, `tests/test_tracker_e2e.py` |
-| Bài thực hành 18 (tr. 68) | Một Seeder phân phối cho 3 client tải song song; sau khi Seeder rời mạng, client thứ 4 tải lại từ 3 peer đó. | [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md#chapter-2-exercise-18) |
+| Bài thực hành 18 (tr. 68) | Một Seeder phân phối cho 3 client tải song song; sau khi Seeder rời mạng, client thứ 4 tải lại từ 3 peer đó. | `tests/test_tracker_postgres.py` (`one_seed_to_many`) |
 | Lecture 02, slide 12 & 19 | Khung JSON UTF-8 tiền tố 4 byte big-endian trên TCP; Tracker trả địa chỉ hiện hành của nguồn. | `common/framing.py`, `tests/test_tracker_tcp.py` |
 | Mục 3.1.2, Hình 3-3 (tr. 77) | Tracker giới hạn kết nối đồng thời; Uploader dùng Dispatcher/Worker Pool có hàng đợi giới hạn. | `tests/test_tracker_tcp.py`, `tests/test_uploader_pool.py` |
 | Mục 3.4 (tr. 91) | Heartbeat 5 giây, TTL 20 giây; ẩn peer hết hạn ngay khi truy vấn và xóa dây chuyền `peer_chunks`. | `tests/test_tracker_postgres.py` |
