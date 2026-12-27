@@ -1,4 +1,4 @@
-"""Week-one Leecher / Downloader: Tải và xác thực 1 chunk từ Seeder."""
+"""Leecher / Downloader: Tải song song, xác thực SHA-256, failover và chia sẻ lại chunk."""
 
 from __future__ import annotations
 
@@ -646,8 +646,7 @@ def main() -> None:
     parser.add_argument("file_id", help="SHA-256 hex of the file to download")
     parser.add_argument(
         "--chunk-index", type=int, default=None,
-        help="Download only this chunk index (Week-1 mode). "
-             "Omit to download the entire file (Week-2 mode).",
+        help="Download only this chunk index. Omit to download the entire file.",
     )
     parser.add_argument("--output-dir", type=Path, default=Path("downloads"),
                         help="Directory to save downloaded files")
@@ -656,9 +655,9 @@ def main() -> None:
     parser.add_argument("--tracker-port", type=int, default=settings.tracker_port,
                         help="Tracker port")
     parser.add_argument("--peer-host",
-                        help="Direct Seeder host (bypass Tracker, Week-1 only)")
+                        help="Direct Seeder host (bypass Tracker, single-chunk mode only)")
     parser.add_argument("--peer-port", type=int,
-                        help="Direct Seeder port (bypass Tracker, Week-1 only)")
+                        help="Direct Seeder port (bypass Tracker, single-chunk mode only)")
     parser.add_argument("--expected-hash",
                         help="Expected SHA-256 hex when downloading directly")
     parser.add_argument("--workers", type=int, default=4,
@@ -696,7 +695,7 @@ def main() -> None:
 
     try:
         if args.chunk_index is not None:
-            # ── Chế độ Week 1: Tải 1 chunk ──
+            # Chế độ tải một chunk đơn lẻ
             saved = download_single_chunk(
                 file_id=args.file_id,
                 chunk_index=args.chunk_index,
@@ -707,7 +706,7 @@ def main() -> None:
             )
             print(f"\n[HOÀN THÀNH] Chunk {args.chunk_index}: {saved}")
         else:
-            # ── Chế độ Week 2: Tải toàn bộ file ──
+            # Chế độ tải song song toàn bộ file
             if direct_addr is not None:
                 parser.error(
                     "Full-file download requires Tracker. "

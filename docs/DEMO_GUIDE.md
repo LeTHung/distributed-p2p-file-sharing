@@ -118,10 +118,10 @@ If a heartbeat returns `PEER_NOT_FOUND`, the peer owner must repeat `register_pe
 
 ## What the automated E2E actually proves
 
-With both environment variables set, full discovery also runs `test_week3_e2e.py`. It interrupts a Seeder during the payload, verifies fallback, waits for expiry and downloads the complete file from the former Leecher. Run that case separately with the command below.
+With both environment variables set, full discovery also runs `test_failover_e2e.py`. It interrupts a Seeder during the payload, verifies fallback, waits for expiry and downloads the complete file from the former Leecher. Run that case separately with the command below.
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_week3_e2e.py -v
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_failover_e2e.py -v
 ```
 
 The metadata regressions check CLI export, short final pieces, custom sizes, JSON compatibility, 5500 chunks over TCP and rejection before an unservable registration reaches PostgreSQL. See [PROTOCOL.md](PROTOCOL.md) for compact responses and the 1 MiB limit.
@@ -130,4 +130,4 @@ T01 is aligned with the test plan and the null `request_id` rule in the group pr
 
 ## Verification and demo scope
 
-See [the Tracker handover](TRACKER_WEEK3_4.md) for the current run and the November baseline. Local tests exercise real processes on loopback. For acceptance across machines, follow [LAN_DEMO.md](../LAN_DEMO.md) and record separate results for each network.
+Local tests exercise real processes on loopback. For acceptance across machines, follow [LAN_DEMO.md](../LAN_DEMO.md) and record separate results for each network.
