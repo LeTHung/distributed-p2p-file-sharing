@@ -53,7 +53,7 @@ def request_chunk(address, shared, index, timeout):
 
 def run_benchmark(*, clients=16, requests=128, workers=4, max_pending=64,
                   chunk_size=16384, upload_rate=0, timeout=15,
-                  output_dir="data/week4-evidence", source=None):
+                  output_dir="data/benchmark", source=None):
     for name, value in (("clients", clients), ("requests", requests), ("workers", workers), ("chunk_size", chunk_size)):
         if type(value) is not int or value <= 0:
             raise ValueError(f"{name} must be a positive integer")
@@ -146,7 +146,7 @@ def main():
     parser.add_argument("--chunk-size", type=int, default=16384)
     parser.add_argument("--upload-rate", type=int, default=0)
     parser.add_argument("--timeout", type=float, default=15)
-    parser.add_argument("--output-dir", default="data/week4-evidence")
+    parser.add_argument("--output-dir", default="data/benchmark")
     parser.add_argument("--source", type=Path)
     args = parser.parse_args()
     try:
